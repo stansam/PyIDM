@@ -312,6 +312,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab ? sender.tab.id : -1;
     const variants = tabVariantsMap.get(tabId) || [];
     const media = getTabMedia(tabId) || [];
-    sendResponse({ variants, media });
+    const tabTitle = sender.tab && typeof sender.tab.title === "string" ? sender.tab.title : "";
+    const tabUrl = sender.tab && typeof sender.tab.url === "string" ? sender.tab.url : "";
+    sendResponse({ variants, media, tabTitle, tabUrl });
   }
 });

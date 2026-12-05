@@ -17,12 +17,12 @@ def build_extensions() -> None:
     """Compile source files into dist/chromium, dist/firefox, and legacy chrome/ directories."""
     print("Building PyIDM cross-browser extension bundles...")
 
-    # Clean dist
-    if DIST_DIR.exists():
-        shutil.rmtree(DIST_DIR)
-    CHROMIUM_DIST.mkdir(parents=True, exist_ok=True)
-    FIREFOX_DIST.mkdir(parents=True, exist_ok=True)
-    CHROME_LEGACY_DIR.mkdir(parents=True, exist_ok=True)
+    # Prepare target directories without rmtree failures on Windows directory handles
+    for target_dir in (CHROMIUM_DIST, FIREFOX_DIST, CHROME_LEGACY_DIR):
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stale_css = target_dir / "overlay.css"
+        if stale_css.exists():
+            stale_css.unlink()
 
     # 1. Prepare combined background.js (sniffer + service_worker)
     sniffer_code = (SRC_DIR / "background" / "sniffer.js").read_text(encoding="utf-8")
@@ -33,21 +33,18 @@ def build_extensions() -> None:
     (CHROMIUM_DIST / "background.js").write_text(combined_background, encoding="utf-8")
     shutil.copy2(SRC_DIR / "content" / "overlay.js", CHROMIUM_DIST / "overlay.js")
     shutil.copy2(SRC_DIR / "content" / "content.js", CHROMIUM_DIST / "content.js")
-    shutil.copy2(SRC_DIR / "content" / "overlay.css", CHROMIUM_DIST / "overlay.css")
     shutil.copy2(SRC_DIR / "manifests" / "manifest.chromium.json", CHROMIUM_DIST / "manifest.json")
 
     # Mirror to legacy chrome/ directory
     (CHROME_LEGACY_DIR / "background.js").write_text(combined_background, encoding="utf-8")
     shutil.copy2(SRC_DIR / "content" / "overlay.js", CHROME_LEGACY_DIR / "overlay.js")
     shutil.copy2(SRC_DIR / "content" / "content.js", CHROME_LEGACY_DIR / "content.js")
-    shutil.copy2(SRC_DIR / "content" / "overlay.css", CHROME_LEGACY_DIR / "overlay.css")
     shutil.copy2(SRC_DIR / "manifests" / "manifest.chromium.json", CHROME_LEGACY_DIR / "manifest.json")
 
     # 3. Build Firefox Bundle
     (FIREFOX_DIST / "background.js").write_text(combined_background, encoding="utf-8")
     shutil.copy2(SRC_DIR / "content" / "overlay.js", FIREFOX_DIST / "overlay.js")
     shutil.copy2(SRC_DIR / "content" / "content.js", FIREFOX_DIST / "content.js")
-    shutil.copy2(SRC_DIR / "content" / "overlay.css", FIREFOX_DIST / "overlay.css")
     shutil.copy2(SRC_DIR / "manifests" / "manifest.firefox.json", FIREFOX_DIST / "manifest.json")
 
     print(f"✓ Chromium bundle created at: {CHROMIUM_DIST}")
