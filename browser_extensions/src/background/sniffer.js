@@ -7,22 +7,23 @@
 const MANIFEST_PATTERNS = /\.(m3u8|mpd)(\?.*)?$/i;
 const STANDALONE_VIDEO_PATTERNS = /\.(mp4|webm|mkv|mov|m4v)(\?.*)?$/i;
 
-// Patterns representing transient 2-second stream fragments or chunk ranges
-const CHUNK_PATTERNS = /(\.(ts|m4s|mp4frag)(\?|$)|[?&]range=\d+-\d+|\/frag\(\d+\)|\/segment-\d+|\/seg-\d+|\/chunk-\d+|init\.(mp4|m4s))/i;
+// Patterns representing transient 2-second stream fragments, chunk ranges, or template URLs
+const CHUNK_PATTERNS = /(\.(ts|m4s|mp4frag)(\?|$)|[?&]range=\d+-\d+|\/frag\(\d+\)|\/segment-\d+|\/seg-\d+|\/chunk-\d+|init\.(mp4|m4s)|_TPL_\.mp4|\/template\/|\$Number\$|\$Time\$)/i;
 
 // In-memory tab media registry: tabId -> Array<{ url, type, format, sizeStr, sizeBytes, quality, title }>
 const tabMediaMap = new Map();
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let val = bytes;
   let unitIndex = 0;
   while (val >= 1024 && unitIndex < units.length - 1) {
     val /= 1024;
     unitIndex++;
   }
-  return `~${val.toFixed(1)} ${units[unitIndex]}`;
+  const decimals = val < 10 && unitIndex > 0 ? 2 : 1;
+  return `${val.toFixed(decimals)} ${units[unitIndex]}`;
 }
 
 function extractCleanFilename(url) {
@@ -51,29 +52,19 @@ function initStreamSniffer(onStreamDetectedCallback) {
         if (details.tabId < 0) return;
         const url = details.url;
 
-        // Ignore stream fragments
+        // Ignore stream fragments and chunk templates
         if (CHUNK_PATTERNS.test(url)) {
           return;
         }
 
-        // Capture manifests (.m3u8, .mpd)
+        // Capture manifests (.m3u8, .mpd) and forward to background for parsing
         if (MANIFEST_PATTERNS.test(url) || url.includes("/manifest/hls") || url.includes("/manifest/dash")) {
           const isHls = url.includes(".m3u8") || url.includes("/hls");
           const type = isHls ? "HLS" : "DASH";
 
-          addMediaToTab(
-            details.tabId,
-            {
-              url: url,
-              type: type,
-              format: type,
-              quality: isHls ? "HLS Multi-Quality" : "DASH Multi-Quality",
-              sizeStr: "Master Playlist",
-              sizeBytes: 0,
-              title: extractCleanFilename(url),
-            },
-            onStreamDetectedCallback
-          );
+          if (onStreamDetectedCallback) {
+            onStreamDetectedCallback(details.tabId, url, type, null);
+          }
         }
       },
       { urls: ["<all_urls>"] }
@@ -113,25 +104,19 @@ function initStreamSniffer(onStreamDetectedCallback) {
           const isHls = contentType.includes("mpegurl") || url.includes(".m3u8");
           const type = isHls ? "HLS" : "DASH";
 
-          addMediaToTab(
-            details.tabId,
-            {
-              url: url,
-              type: type,
-              format: type,
-              quality: isHls ? "HLS Multi-Quality" : "DASH Multi-Quality",
-              sizeStr: "Master Playlist",
-              sizeBytes: 0,
-              title: extractCleanFilename(url),
-            },
-            onStreamDetectedCallback
-          );
+          if (onStreamDetectedCallback) {
+            onStreamDetectedCallback(details.tabId, url, type, null);
+          }
           return;
         }
 
-        // For progressive media files: only capture if standalone (>= 1MB or recognized video file)
-        const isVideoMime = contentType.startsWith("video/") || STANDALONE_VIDEO_PATTERNS.test(url);
-        if (isVideoMime && (contentLength >= 1000000 || contentLength === 0)) {
+        // Standalone progressive media files:
+        // Must be >= 1MB (1,000,000 bytes) and must NOT match chunk/fragment patterns
+        const isVideoMime =
+          (contentType.startsWith("video/") && !contentType.includes("mp2t")) ||
+          STANDALONE_VIDEO_PATTERNS.test(url);
+
+        if (isVideoMime && contentLength >= 1000000 && !CHUNK_PATTERNS.test(url)) {
           const ext = url.split("?")[0].split(".").pop().toUpperCase() || "MP4";
           const format = ext.length <= 4 ? ext : "MP4";
 
@@ -144,7 +129,7 @@ function initStreamSniffer(onStreamDetectedCallback) {
               quality: "Progressive Video",
               sizeStr: formatBytes(contentLength),
               sizeBytes: contentLength,
-              title: extractCleanFilename(url),
+              title: "",
             },
             onStreamDetectedCallback
           );

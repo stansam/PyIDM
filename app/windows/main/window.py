@@ -150,9 +150,7 @@ class MainWindow(QMainWindow):
         self.container.signal_emitter.browser_download_requested.connect(
             self._on_browser_download_requested
         )
-        self.container.signal_emitter.download_added.connect(
-            lambda _id: self._refresh_downloads()
-        )
+        self.container.signal_emitter.download_added.connect(self._on_download_added)
 
         # Setup Clipboard Monitor
         if self.container.settings.enable_clipboard_monitor:
@@ -371,6 +369,7 @@ class MainWindow(QMainWindow):
                 suggested_filename=filename_str or None,
                 default_dir=self.container.settings.download_dir,
                 size_str=size_str or None,
+                page_url=page_url or None,
                 default_connections=connections or self.container.settings.default_connections,
                 parent=self,
             )
@@ -548,5 +547,8 @@ class MainWindow(QMainWindow):
 
     def _on_status_changed(self, download_id: str, status_str: str) -> None:
         self.table_model.update_status(download_id, status_str)
+        self._refresh_downloads()
+
+    def _on_download_added(self, _download_id: str) -> None:
         self._refresh_downloads()
 

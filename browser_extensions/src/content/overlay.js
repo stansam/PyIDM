@@ -200,9 +200,61 @@ class PyIDMVideoOverlay {
     }
   }
 
-  getCleanPageTitle() {
-    const title = document.title || "Video";
-    return title.split(" - YouTube")[0].split(" | ")[0].trim() || "Video";
+  getActualMediaTitle() {
+    // 1. Video element attributes
+    if (this.video) {
+      const vTitle =
+        this.video.getAttribute("title") ||
+        this.video.getAttribute("aria-label") ||
+        this.video.getAttribute("data-title");
+      if (vTitle && vTitle.trim()) return this.sanitizeTitle(vTitle);
+    }
+
+    // 2. Specific site title selectors
+    const selectors = [
+      "h1.ytd-watch-metadata yt-formatted-string",
+      "#container h1.title yt-formatted-string",
+      "ytd-watch-metadata #title h1",
+      ".vp-video-header h1",
+      "[data-video-title]",
+      "meta[property='og:title']",
+      "meta[name='twitter:title']",
+      "article h1",
+      "main h1",
+      ".video-title",
+      "h1",
+    ];
+
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el) {
+        const text = (el.tagName === "META" ? el.getAttribute("content") : el.textContent) || "";
+        if (text && text.trim().length > 2) {
+          return this.sanitizeTitle(text);
+        }
+      }
+    }
+
+    // 3. Document title cleaned of site suffixes
+    let docTitle = document.title || "Video";
+    docTitle = docTitle.replace(
+      /\s*[-–—|•]\s*(YouTube|Vimeo|Twitch|Facebook|Twitter|X|DailyMotion|TikTok|Reddit|Instagram).*$/i,
+      ""
+    );
+    docTitle = docTitle.replace(/^(Watch\s+|Video\s*[-–—:]\s*)/i, "");
+    if (docTitle.trim()) {
+      return this.sanitizeTitle(docTitle);
+    }
+
+    return "Video";
+  }
+
+  sanitizeTitle(str) {
+    return str
+      .replace(/[\\/*?:"<>|\x00-\x1f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .substring(0, 100);
   }
 
   populateMenu() {
@@ -211,6 +263,7 @@ class PyIDMVideoOverlay {
     const seenUrls = new Set();
     let optionsCount = 0;
     const maxOptions = 8;
+    const actualTitle = this.getActualMediaTitle();
 
     // 1. Manifest Quality Variants (HLS / DASH)
     if (this.variants && this.variants.length > 0) {
@@ -230,9 +283,10 @@ class PyIDMVideoOverlay {
         this.addOptionRow({
           quality: label,
           format: (v.container || "MP4").toUpperCase(),
-          meta: v.resolution || (v.bitrate_bps ? `${Math.round(v.bitrate_bps / 1000)} kbps` : ""),
+          meta: v.meta || v.resolution || (v.bitrate_bps ? `${Math.round(v.bitrate_bps / 1000)} kbps` : "Stream"),
           url: v.url,
-          title: `${this.getCleanPageTitle()} (${v.quality_label || "video"})`,
+          title: actualTitle,
+          suggestedFilename: `${actualTitle} [${label}].${(v.container || "mp4").toLowerCase()}`,
           variantData: v,
         });
       }
@@ -246,13 +300,23 @@ class PyIDMVideoOverlay {
         seenUrls.add(m.url);
         optionsCount++;
 
-        const label = m.title || (this.video.videoHeight ? `${this.video.videoHeight}p` : "Direct Video");
+        let label = "Direct Video";
+        if (this.video.videoHeight) {
+          const vh = this.video.videoHeight;
+          if (vh >= 1080) label = "1080p Full HD";
+          else if (vh >= 720) label = "720p HD";
+          else if (vh >= 480) label = "480p SD";
+          else label = `${vh}p`;
+        }
+
+        const fmt = (m.format || "MP4").toUpperCase();
         this.addOptionRow({
           quality: label,
-          format: (m.format || "MP4").toUpperCase(),
+          format: fmt,
           meta: m.sizeStr || "Full Video",
           url: m.url,
-          title: this.getCleanPageTitle(),
+          title: actualTitle,
+          suggestedFilename: `${actualTitle}.${fmt.toLowerCase()}`,
         });
       }
     }
@@ -274,7 +338,8 @@ class PyIDMVideoOverlay {
           format: ext.toUpperCase(),
           meta: "HTML5 Source",
           url: sUrl,
-          title: this.getCleanPageTitle(),
+          title: actualTitle,
+          suggestedFilename: `${actualTitle} [${res}].${ext.toLowerCase()}`,
         });
       }
     }
@@ -294,7 +359,8 @@ class PyIDMVideoOverlay {
           format: ext.toUpperCase(),
           meta: "Direct Media",
           url: currentSrc,
-          title: this.getCleanPageTitle(),
+          title: actualTitle,
+          suggestedFilename: `${actualTitle} [${res}].${ext.toLowerCase()}`,
         });
       }
     }
@@ -307,14 +373,16 @@ class PyIDMVideoOverlay {
         format: "MP4",
         meta: "Stream URL",
         url: window.location.href,
-        title: this.getCleanPageTitle(),
+        title: actualTitle,
+        suggestedFilename: `${actualTitle} [${res}].mp4`,
       });
     }
   }
 
-  addOptionRow({ quality, format, meta, url, title, variantData }) {
+  addOptionRow({ quality, format, meta, url, title, suggestedFilename, variantData }) {
     const row = document.createElement("div");
     row.className = "pyidm-row";
+    row.title = `${title} [${quality}] (${format}) - ${meta}`;
     row.innerHTML = `
       <div class="pyidm-left">
         <span class="pyidm-q">${quality}</span>
@@ -330,7 +398,8 @@ class PyIDMVideoOverlay {
       if (this.onSelect) {
         this.onSelect({
           url: url,
-          title: title || this.getCleanPageTitle(),
+          title: title,
+          filename: suggestedFilename || `${title} [${quality}].${format.toLowerCase()}`,
           container: format.toLowerCase(),
           quality: quality,
           size_str: meta,

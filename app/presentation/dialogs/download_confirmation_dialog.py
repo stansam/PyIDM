@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+import httpx
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -32,6 +34,110 @@ from app.presentation.icons import (
 )
 
 
+def format_bytes_detailed(bytes_val: int) -> str:
+    """Format bytes into human-readable size with exact byte breakdown."""
+    units = ["B", "KB", "MB", "GB", "TB"]
+    val = float(bytes_val)
+    unit_idx = 0
+    while val >= 1024 and unit_idx < len(units) - 1:
+        val /= 1024
+        unit_idx += 1
+    decimals = 2 if unit_idx > 0 else 0
+    formatted_exact = f"{bytes_val:,} bytes"
+    return f"{val:.{decimals}f} {units[unit_idx]} ({formatted_exact})"
+
+
+class SizeProbeThread(QThread):
+    """Background worker that actively queries HTTP headers or stream manifests for exact file size."""
+
+    size_resolved = Signal(str, int)
+
+    def __init__(self, url: str, page_url: str | None = None) -> None:
+        super().__init__()
+        self.url = url
+        self.page_url = page_url
+
+    def run(self) -> None:
+        try:
+            # 1. HLS playlist check
+            lower_url = self.url.lower().split("?")[0]
+            if lower_url.endswith(".m3u8"):
+                self._probe_hls()
+                return
+
+            headers: dict[str, str] = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                )
+            }
+            if self.page_url:
+                headers["Referer"] = self.page_url
+
+            with httpx.Client(follow_redirects=True, timeout=5.0, verify=False) as client:
+                # 2. Try HEAD request first
+                try:
+                    resp = client.head(self.url, headers=headers)
+                    cl = resp.headers.get("content-length")
+                    if cl and cl.isdigit() and int(cl) > 0:
+                        size_bytes = int(cl)
+                        self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
+                        return
+                except Exception:
+                    pass
+
+                # 3. Fallback to Range GET request for byte 0
+                try:
+                    range_headers = {**headers, "Range": "bytes=0-0"}
+                    resp = client.get(self.url, headers=range_headers)
+                    cr = resp.headers.get("content-range")
+                    if cr and "/" in cr:
+                        total_str = cr.split("/")[-1].strip()
+                        if total_str.isdigit() and int(total_str) > 0:
+                            size_bytes = int(total_str)
+                            self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
+                            return
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _probe_hls(self) -> None:
+        try:
+            headers: dict[str, str] = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                )
+            }
+            if self.page_url:
+                headers["Referer"] = self.page_url
+
+            with httpx.Client(follow_redirects=True, timeout=5.0, verify=False) as client:
+                resp = client.get(self.url, headers=headers)
+                if resp.status_code == 200:
+                    text = resp.text
+                    if "#EXT-X-STREAM-INF" in text:
+                        bandwidths = [int(m.group(1)) for m in re.finditer(r"BANDWIDTH=(\d+)", text)]
+                        bw_info = f"{max(bandwidths) // 1000} kbps" if bandwidths else "Multi-Quality"
+                        self.size_resolved.emit(f"HLS Master ({len(bandwidths)} Streams, Max {bw_info})", 0)
+                        return
+                    elif "#EXTINF" in text:
+                        durations = [float(m.group(1)) for m in re.finditer(r"#EXTINF:([\d.]+)", text)]
+                        total_sec = sum(durations)
+                        est_bytes = int(2500000 * total_sec / 8)
+                        mins = int(total_sec // 60)
+                        secs = int(total_sec % 60)
+                        time_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+                        self.size_resolved.emit(
+                            f"{format_bytes_detailed(est_bytes)} ({time_str} stream)",
+                            est_bytes,
+                        )
+                        return
+        except Exception:
+            pass
+
+
 class DownloadConfirmationDialog(QDialog):
     """Prominent IDM-style download prompt displaying file details and destination."""
 
@@ -41,18 +147,22 @@ class DownloadConfirmationDialog(QDialog):
         suggested_filename: str | None = None,
         default_dir: Path | None = None,
         size_str: str | None = None,
+        page_url: str | None = None,
         default_connections: int = 4,
+        start_probe: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.icons = get_icon_manager()
         self.raw_url = url
+        self.page_url = page_url
         self.selected_dir = default_dir or (Path.home() / "Downloads" / "PyIDM")
         self.start_immediately = True
+        self._probe_thread: SizeProbeThread | None = None
 
         self.setWindowTitle("Download File Info — PyIDM")
         self.setWindowIcon(self.icons.get(IconName.DOWNLOAD, IconColor.PRIMARY))
-        self.resize(560, 290)
+        self.resize(580, 290)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
 
         layout = QVBoxLayout(self)
@@ -69,19 +179,45 @@ class DownloadConfirmationDialog(QDialog):
         )
         form.addRow("URL:", self.url_edit)
 
-        # 2. File Name Row
+        # 2. File Name & Extension Preservation Row
         try:
             parsed_url = DownloadUrl.parse(self.raw_url)
             initial_name = FilenameResolver.resolve(suggested_filename, parsed_url, set())
         except Exception:
             initial_name = suggested_filename or "download.mp4"
 
-        self.filename_edit = QLineEdit(initial_name)
-        self.filename_edit.addAction(
+        # Sanitize extension: manifest extensions like .m3u8 should be converted to .mp4
+        raw_suffix = Path(initial_name).suffix.lower()
+        if raw_suffix in (".m3u8", ".mpd"):
+            initial_name = f"{Path(initial_name).stem}.mp4"
+            self.expected_extension = ".mp4"
+        elif raw_suffix in {".mp4", ".webm", ".mkv", ".mov", ".avi", ".ts", ".m4a", ".mp3", ".flv"}:
+            self.expected_extension = raw_suffix
+        else:
+            self.expected_extension = raw_suffix if raw_suffix else ".mp4"
+
+        stem = Path(initial_name).stem if Path(initial_name).suffix else initial_name
+        self.filename_stem_edit = QLineEdit(stem)
+        self.filename_stem_edit.addAction(
             self.icons.get(IconName.FILE, IconColor.PRIMARY, IconSize.SMALL),
             QLineEdit.ActionPosition.LeadingPosition,
         )
-        form.addRow("File Name:", self.filename_edit)
+        self.filename_stem_edit.setToolTip("Edit file name (file extension and type are preserved automatically)")
+
+        # File format dropdown ensuring extension is locked & protected
+        self.ext_combo = QComboBox()
+        common_exts = [".mp4", ".webm", ".mkv"]
+        if self.expected_extension not in common_exts:
+            common_exts.insert(0, self.expected_extension)
+        for ext_item in common_exts:
+            self.ext_combo.addItem(ext_item)
+        self.ext_combo.setCurrentText(self.expected_extension)
+        self.ext_combo.setToolTip("File format extension")
+
+        fn_layout = QHBoxLayout()
+        fn_layout.addWidget(self.filename_stem_edit, 1)
+        fn_layout.addWidget(self.ext_combo, 0)
+        form.addRow("File Name:", fn_layout)
 
         # 3. Save To Row
         dir_layout = QHBoxLayout()
@@ -96,8 +232,14 @@ class DownloadConfirmationDialog(QDialog):
 
         # 4. Details Row (File Size & Category)
         details_layout = QHBoxLayout()
-        size_display = size_str if size_str and size_str.strip() else "Stream / Unknown Size"
+        clean_size = size_str.strip() if size_str and size_str.strip() else ""
+        if clean_size and "Unknown" not in clean_size and "Master" not in clean_size:
+            size_display = clean_size
+        else:
+            size_display = "Probing file size..."
+
         self.size_label = QLabel(f"<b>{size_display}</b>")
+        self.size_label.setStyleSheet("color: #38bdf8;")
         details_layout.addWidget(self.size_label)
 
         details_layout.addSpacing(24)
@@ -141,6 +283,17 @@ class DownloadConfirmationDialog(QDialog):
 
         layout.addLayout(btn_layout)
 
+        # Launch size probe worker thread if requested
+        if start_probe:
+            self._probe_thread = SizeProbeThread(self.raw_url, page_url=self.page_url)
+            self._probe_thread.size_resolved.connect(self._on_size_resolved)
+            self._probe_thread.start()
+
+    def _on_size_resolved(self, formatted_size: str, _size_bytes: int) -> None:
+        """Dynamically update the size label when the exact byte count is retrieved."""
+        self.size_label.setText(f"<b>{formatted_size}</b>")
+        self.size_label.setStyleSheet("color: #4ade80;")
+
     def _on_browse(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Select Save Directory", str(self.selected_dir))
         if chosen:
@@ -153,16 +306,34 @@ class DownloadConfirmationDialog(QDialog):
             self.accept()
 
     def _validate(self) -> bool:
-        if not self.filename_edit.text().strip():
+        if not self.filename_stem_edit.text().strip():
             QMessageBox.warning(self, "Invalid Filename", "File name cannot be empty.")
             return False
         return True
 
+    def closeEvent(self, event: object) -> None:  # noqa: N802
+        if self._probe_thread is not None and self._probe_thread.isRunning():
+            self._probe_thread.quit()
+            self._probe_thread.wait(2000)
+        super().closeEvent(event)  # type: ignore[arg-type]
+
     def get_result(self) -> tuple[str, str, Path, int]:
-        """Returns (url, filename, destination_directory, connections)."""
+        """Returns (url, filename, destination_directory, connections).
+
+        Guarantees that file type and file extension are strictly preserved upon renaming.
+        """
+        clean_stem = FilenameResolver.sanitize(self.filename_stem_edit.text().strip())
+        chosen_ext = self.ext_combo.currentText().strip()
+
+        # If user included extension in stem field, remove it to prevent duplicates (e.g. video.mp4.mp4)
+        if clean_stem.lower().endswith(chosen_ext.lower()):
+            clean_stem = clean_stem[: -len(chosen_ext)]
+
+        final_filename = f"{clean_stem}{chosen_ext}"
+
         return (
             self.url_edit.text().strip(),
-            self.filename_edit.text().strip(),
+            final_filename,
             self.selected_dir,
             self.conn_spin.value(),
         )

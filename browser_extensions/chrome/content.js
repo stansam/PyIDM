@@ -12,6 +12,7 @@
       payload: {
         url: option.url,
         title: option.title,
+        filename: option.filename,
         container: option.container,
         quality: option.quality,
         size_str: option.size_str,

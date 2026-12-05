@@ -7,22 +7,23 @@
 const MANIFEST_PATTERNS = /\.(m3u8|mpd)(\?.*)?$/i;
 const STANDALONE_VIDEO_PATTERNS = /\.(mp4|webm|mkv|mov|m4v)(\?.*)?$/i;
 
-// Patterns representing transient 2-second stream fragments or chunk ranges
-const CHUNK_PATTERNS = /(\.(ts|m4s|mp4frag)(\?|$)|[?&]range=\d+-\d+|\/frag\(\d+\)|\/segment-\d+|\/seg-\d+|\/chunk-\d+|init\.(mp4|m4s))/i;
+// Patterns representing transient 2-second stream fragments, chunk ranges, or template URLs
+const CHUNK_PATTERNS = /(\.(ts|m4s|mp4frag)(\?|$)|[?&]range=\d+-\d+|\/frag\(\d+\)|\/segment-\d+|\/seg-\d+|\/chunk-\d+|init\.(mp4|m4s)|_TPL_\.mp4|\/template\/|\$Number\$|\$Time\$)/i;
 
 // In-memory tab media registry: tabId -> Array<{ url, type, format, sizeStr, sizeBytes, quality, title }>
 const tabMediaMap = new Map();
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let val = bytes;
   let unitIndex = 0;
   while (val >= 1024 && unitIndex < units.length - 1) {
     val /= 1024;
     unitIndex++;
   }
-  return `~${val.toFixed(1)} ${units[unitIndex]}`;
+  const decimals = val < 10 && unitIndex > 0 ? 2 : 1;
+  return `${val.toFixed(decimals)} ${units[unitIndex]}`;
 }
 
 function extractCleanFilename(url) {
@@ -51,29 +52,19 @@ function initStreamSniffer(onStreamDetectedCallback) {
         if (details.tabId < 0) return;
         const url = details.url;
 
-        // Ignore stream fragments
+        // Ignore stream fragments and chunk templates
         if (CHUNK_PATTERNS.test(url)) {
           return;
         }
 
-        // Capture manifests (.m3u8, .mpd)
+        // Capture manifests (.m3u8, .mpd) and forward to background for parsing
         if (MANIFEST_PATTERNS.test(url) || url.includes("/manifest/hls") || url.includes("/manifest/dash")) {
           const isHls = url.includes(".m3u8") || url.includes("/hls");
           const type = isHls ? "HLS" : "DASH";
 
-          addMediaToTab(
-            details.tabId,
-            {
-              url: url,
-              type: type,
-              format: type,
-              quality: isHls ? "HLS Multi-Quality" : "DASH Multi-Quality",
-              sizeStr: "Master Playlist",
-              sizeBytes: 0,
-              title: extractCleanFilename(url),
-            },
-            onStreamDetectedCallback
-          );
+          if (onStreamDetectedCallback) {
+            onStreamDetectedCallback(details.tabId, url, type, null);
+          }
         }
       },
       { urls: ["<all_urls>"] }
@@ -113,25 +104,19 @@ function initStreamSniffer(onStreamDetectedCallback) {
           const isHls = contentType.includes("mpegurl") || url.includes(".m3u8");
           const type = isHls ? "HLS" : "DASH";
 
-          addMediaToTab(
-            details.tabId,
-            {
-              url: url,
-              type: type,
-              format: type,
-              quality: isHls ? "HLS Multi-Quality" : "DASH Multi-Quality",
-              sizeStr: "Master Playlist",
-              sizeBytes: 0,
-              title: extractCleanFilename(url),
-            },
-            onStreamDetectedCallback
-          );
+          if (onStreamDetectedCallback) {
+            onStreamDetectedCallback(details.tabId, url, type, null);
+          }
           return;
         }
 
-        // For progressive media files: only capture if standalone (>= 1MB or recognized video file)
-        const isVideoMime = contentType.startsWith("video/") || STANDALONE_VIDEO_PATTERNS.test(url);
-        if (isVideoMime && (contentLength >= 1000000 || contentLength === 0)) {
+        // Standalone progressive media files:
+        // Must be >= 1MB (1,000,000 bytes) and must NOT match chunk/fragment patterns
+        const isVideoMime =
+          (contentType.startsWith("video/") && !contentType.includes("mp2t")) ||
+          STANDALONE_VIDEO_PATTERNS.test(url);
+
+        if (isVideoMime && contentLength >= 1000000 && !CHUNK_PATTERNS.test(url)) {
           const ext = url.split("?")[0].split(".").pop().toUpperCase() || "MP4";
           const format = ext.length <= 4 ? ext : "MP4";
 
@@ -144,7 +129,7 @@ function initStreamSniffer(onStreamDetectedCallback) {
               quality: "Progressive Video",
               sizeStr: formatBytes(contentLength),
               sizeBytes: contentLength,
-              title: extractCleanFilename(url),
+              title: "",
             },
             onStreamDetectedCallback
           );
@@ -285,6 +270,83 @@ function sendNativeOrFallback(message, callback) {
   }
 }
 
+function parseHlsMasterInWorker(manifestText, masterUrl) {
+  const variants = [];
+  const lines = manifestText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const attrStr = line.substring("#EXT-X-STREAM-INF:".length);
+      const attrs = {};
+      const re = /([A-Z0-9-]+)=(?:"([^"]*)"|([^,]*))/g;
+      let m;
+      while ((m = re.exec(attrStr)) !== null) {
+        attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
+      }
+
+      if (i + 1 < lines.length) {
+        const nextLine = lines[i + 1];
+        if (!nextLine.startsWith("#")) {
+          const variantUrl = new URL(nextLine, masterUrl).href;
+          const res = attrs["RESOLUTION"] || "";
+          let quality = "Auto";
+          let height = 0;
+          let width = 0;
+
+          if (res && res.includes("x")) {
+            const parts = res.split("x");
+            width = parseInt(parts[0], 10) || 0;
+            height = parseInt(parts[1], 10) || 0;
+            if (height >= 1080) quality = "1080p Full HD";
+            else if (height >= 720) quality = "720p HD";
+            else if (height >= 480) quality = "480p SD";
+            else if (height >= 360) quality = "360p SD";
+            else if (height > 0) quality = `${height}p`;
+          }
+
+          const bandwidth = parseInt(attrs["BANDWIDTH"] || "0", 10) || 0;
+          let meta = res;
+          if (bandwidth > 0) {
+            const mbps = (bandwidth / 1000000).toFixed(1);
+            meta = `${res} (${mbps} Mbps)`;
+          }
+
+          variants.push({
+            id: `hls_${variants.length}_${height}`,
+            url: variantUrl,
+            quality_label: quality,
+            resolution: res,
+            width: width,
+            height: height,
+            bitrate_bps: bandwidth,
+            container: "mp4",
+            meta: meta,
+          });
+          i++;
+        }
+      }
+    }
+  }
+
+  // Sort descending by resolution height then bitrate
+  variants.sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate_bps || 0) - (a.bitrate_bps || 0));
+  return variants;
+}
+
+function deduplicateVariants(variants) {
+  const seen = new Set();
+  const deduped = [];
+  for (const v of variants) {
+    const key = `${v.quality_label}_${v.resolution}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(v);
+    }
+  }
+  return deduped;
+}
+
 // Initialize stream sniffer
 initStreamSniffer((tabId, url, mediaType, mediaItem) => {
   if (mediaType === "HLS" || mediaType === "DASH") {
@@ -293,6 +355,65 @@ initStreamSniffer((tabId, url, mediaType, mediaItem) => {
       .then((res) => (res.ok ? res.text() : ""))
       .catch(() => "")
       .then((manifestText) => {
+        if (!manifestText) return;
+
+        // 1. Direct parsing in worker
+        let parsedVariants = [];
+        if (mediaType === "HLS") {
+          parsedVariants = parseHlsMasterInWorker(manifestText, url);
+        }
+
+        if (parsedVariants.length > 0) {
+          const current = tabVariantsMap.get(tabId) || [];
+          const combined = deduplicateVariants(parsedVariants.concat(current));
+          tabVariantsMap.set(tabId, combined);
+
+          chrome.tabs
+            .sendMessage(tabId, {
+              action: "STREAM_VARIANTS_UPDATED",
+              variants: combined,
+            })
+            .catch(() => {});
+        } else {
+          // If this is a standalone media playlist with #EXTINF segments
+          if (manifestText.includes("#EXTINF")) {
+            const existing = tabVariantsMap.get(tabId) || [];
+            if (existing.length === 0) {
+              // Extract resolution hint from URL if present (e.g. 850x480)
+              let height = 720;
+              let quality = "HD Video";
+              const resMatch = url.match(/(\d{3,4})x(\d{3,4})/);
+              if (resMatch) {
+                height = parseInt(resMatch[2], 10);
+                if (height >= 1080) quality = "1080p Full HD";
+                else if (height >= 720) quality = "720p HD";
+                else if (height >= 480) quality = "480p SD";
+                else if (height >= 360) quality = "360p SD";
+                else quality = `${height}p`;
+              }
+
+              const single = [{
+                id: `hls_stream_${Date.now()}`,
+                url: url,
+                quality_label: quality,
+                resolution: resMatch ? `${resMatch[1]}x${resMatch[2]}` : "HD",
+                height: height,
+                container: "mp4",
+                meta: "HLS Stream",
+                bitrate_bps: 2500000,
+              }];
+              tabVariantsMap.set(tabId, single);
+              chrome.tabs
+                .sendMessage(tabId, {
+                  action: "STREAM_VARIANTS_UPDATED",
+                  variants: single,
+                })
+                .catch(() => {});
+            }
+          }
+        }
+
+        // Also pass to native host parser if available
         sendNativeOrFallback(
           {
             type: "PARSE_MANIFEST",
@@ -302,19 +423,20 @@ initStreamSniffer((tabId, url, mediaType, mediaItem) => {
           (resp) => {
             if (resp && resp.variants && resp.variants.length > 0) {
               const current = tabVariantsMap.get(tabId) || [];
-              tabVariantsMap.set(tabId, resp.variants.concat(current));
+              const combined = deduplicateVariants(resp.variants.concat(current));
+              tabVariantsMap.set(tabId, combined);
 
               chrome.tabs
                 .sendMessage(tabId, {
                   action: "STREAM_VARIANTS_UPDATED",
-                  variants: resp.variants,
+                  variants: combined,
                 })
                 .catch(() => {});
             }
           }
         );
       });
-  } else {
+  } else if (mediaItem) {
     // Progressive media file captured
     chrome.tabs
       .sendMessage(tabId, {
