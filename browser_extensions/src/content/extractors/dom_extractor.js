@@ -196,13 +196,18 @@
           if (m.type === "childList") {
             for (const node of m.addedNodes) {
               if (!node || node.nodeType !== 1) continue;
+              // S10A: Scoped scanning - only scan for media in the added subtree.
               if (node.tagName === "SOURCE" && m.target && m.target.nodeType === 1) this._onMediaChanged(m.target);
-              else this._scanSubtree(node);
+              else if (node.tagName === "VIDEO" || node.tagName === "AUDIO") this._onMediaChanged(node);
+              else if (node.querySelectorAll) this._scanSubtree(node);
             }
             for (const node of m.removedNodes) {
               if (!node || node.nodeType !== 1) continue;
               if (node.tagName === "SOURCE" && m.target && m.target.nodeType === 1) this._onMediaChanged(m.target);
-              else this._cleanupSubtree(node);
+              else if (node.tagName === "VIDEO" || node.tagName === "AUDIO") {
+                if (!M.isMediaConnected(node, this.ctx.document)) this.ctx.registry.unregister(node);
+              }
+              else if (node.querySelectorAll) this._cleanupSubtree(node);
             }
           } else if (m.type === "attributes") {
             const target = m.target;

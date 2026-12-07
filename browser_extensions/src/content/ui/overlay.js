@@ -18,8 +18,19 @@
   const U = PyIDM.utils;
   const M = PyIDM.mediaUtils;
 
-  const PILL_STATES = Object.freeze({ IDLE: "idle", SENDING: "sending", ACCEPTED: "accepted", FAILED: "failed" });
-  const DISCOVERY = Object.freeze({ WAITING: "waiting", READY: "ready", UNSUPPORTED: "unsupported" });
+  const PILL_STATES = Object.freeze({ 
+    IDLE: "idle", 
+    SENDING: "sending", 
+    PROMPTED: "prompted", // S3A: New state for awaiting desktop confirmation
+    ACCEPTED: "accepted", 
+    FAILED: "failed" 
+  });
+  const DISCOVERY = Object.freeze({ 
+    WAITING: "waiting", 
+    READY: "ready", 
+    UNSUPPORTED: "unsupported",
+    DISCOVERING: "discovering" // S7B: New state
+  });
   const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH"]);
 
   function createDownloadSvgIcon(doc) {
@@ -303,13 +314,29 @@
       this.chevronEl.textContent = this.isMenuOpen ? "▲" : "▼";
       this.pillBtn.setAttribute("aria-expanded", this.isMenuOpen ? "true" : "false");
 
-      if (this._state !== PILL_STATES.IDLE) return;
+      if (this._state !== PILL_STATES.IDLE) {
+        this.pillBtn.disabled = false;
+        return;
+      }
+
       const d = this.discovery.state;
       const showUnsupported = d === DISCOVERY.UNSUPPORTED && count === 0;
-      const showWaiting = !showUnsupported && count === 0;
+      const showWaiting = (d === DISCOVERY.WAITING || d === DISCOVERY.DISCOVERING) && count === 0;
+      
       this.pillBtn.classList.toggle("unsupported", showUnsupported);
       this.pillBtn.classList.toggle("waiting", showWaiting);
-      this.labelEl.textContent = showUnsupported ? this.unsupportedLabel : this.defaultLabel;
+      
+      // S2C: Disable pill if zero downloadable options.
+      this.pillBtn.disabled = showUnsupported || showWaiting;
+      
+      if (showUnsupported) {
+        this.labelEl.textContent = this.unsupportedLabel;
+      } else if (showWaiting) {
+        this.labelEl.textContent = d === DISCOVERY.DISCOVERING ? "Discovering…" : this.defaultLabel;
+      } else {
+        this.labelEl.textContent = this.defaultLabel;
+      }
+      
       this.pillBtn.title = showUnsupported || showWaiting ? this.discovery.reason || "" : "";
     }
 
@@ -331,21 +358,51 @@
     }
 
     _renderMenuRows() {
-      while (this.optionsContainer.firstChild) this.optionsContainer.removeChild(this.optionsContainer.firstChild);
+      // S9B: Incremental rendering to preserve focus and scroll.
+      const existingRows = new Map();
+      for (const row of this.optionsContainer.querySelectorAll(".pyidm-row[data-option-id]")) {
+        existingRows.set(row.dataset.optionId, row);
+      }
 
       if (this.options.length === 0) {
-        if (this.discovery.state === DISCOVERY.UNSUPPORTED) {
-          this.optionsContainer.appendChild(
-            this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.")
-          );
-        } else {
-          this.optionsContainer.appendChild(
-            this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.")
-          );
-        }
+        this.optionsContainer.replaceChildren(
+          this.discovery.state === DISCOVERY.UNSUPPORTED
+            ? this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.")
+            : this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.")
+        );
         return;
       }
-      for (const opt of this.options) this.optionsContainer.appendChild(this._buildOptionRow(opt));
+
+      const fragment = this.doc.createDocumentFragment();
+      for (const opt of this.options) {
+        let row = existingRows.get(opt.id);
+        if (row) {
+          // Update existing row metadata.
+          this._updateOptionRow(row, opt);
+          existingRows.delete(opt.id);
+        } else {
+          row = this._buildOptionRow(opt);
+        }
+        fragment.appendChild(row);
+      }
+
+      // Remove orphaned rows.
+      for (const row of existingRows.values()) row.remove();
+      
+      // Re-append in order.
+      this.optionsContainer.appendChild(fragment);
+    }
+
+    _updateOptionRow(row, option) {
+      row.tabIndex = option.isDrm ? -1 : 0;
+      row.classList.toggle("is-disabled", option.isDrm);
+      row.classList.toggle("is-pending", this._inFlight.has(option.id));
+      row.title = option.filename || "";
+      const meta = row.querySelector(".pyidm-meta");
+      if (meta) {
+        meta.textContent = option.isDrm ? "DRM protected — cannot be downloaded" : option.meta || "";
+        meta.classList.toggle("pyidm-hidden", !meta.textContent);
+      }
     }
 
     _buildOptionRow(option) {
@@ -353,10 +410,7 @@
       row.className = "pyidm-row";
       row.dataset.optionId = option.id;
       row.setAttribute("role", "menuitem");
-      row.tabIndex = option.isDrm ? -1 : 0;
-      if (option.isDrm) row.classList.add("is-disabled");
-      if (this._inFlight.has(option.id)) row.classList.add("is-pending");
-      row.title = option.filename || "";
+      this._updateOptionRow(row, option);
 
       const line = this.doc.createElement("div");
       line.className = "pyidm-line";
@@ -376,17 +430,13 @@
 
       const meta = this.doc.createElement("div");
       meta.className = "pyidm-meta";
-      meta.textContent = option.isDrm ? "DRM protected — cannot be downloaded" : option.meta || "";
 
       row.append(line, meta);
-      if (!meta.textContent) meta.classList.add("pyidm-hidden");
+      this._updateOptionRow(row, option);
 
       const activate = (e) => {
         e.stopPropagation();
-        if (option.isDrm) {
-          this.setState(PILL_STATES.FAILED, "This stream uses DRM encryption and cannot be downloaded.");
-          return;
-        }
+        if (option.isDrm) return;
         if (this._inFlight.has(option.id)) return;
         this.closeMenu();
         this.dispatchOption(option);
@@ -396,6 +446,13 @@
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           activate(e);
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          // S9A: Basic keyboard navigation.
+          e.preventDefault();
+          const rows = Array.from(this.optionsContainer.querySelectorAll(".pyidm-row:not(.is-disabled)"));
+          const idx = rows.indexOf(row);
+          const next = rows[idx + (e.key === "ArrowDown" ? 1 : -1)];
+          if (next) next.focus();
         }
       });
       return row;
@@ -444,7 +501,7 @@
       }
       this._state = newState;
       this._offline = newState === PILL_STATES.FAILED && Boolean(offline);
-      this.pillBtn.classList.remove("sending", "accepted", "failed", "offline", "waiting", "unsupported");
+      this.pillBtn.classList.remove("sending", "prompted", "accepted", "failed", "offline", "waiting", "unsupported");
       this.bannerEl.classList.remove("offline");
 
       const backToIdle = (ms) => {
@@ -458,6 +515,11 @@
         this.pillBtn.classList.add("sending");
         this.labelEl.textContent = "Sending to PyIDM…";
         this._hideBanner();
+      } else if (newState === PILL_STATES.PROMPTED) {
+        this.pillBtn.classList.add("prompted");
+        this.labelEl.textContent = "Awaiting confirmation…";
+        this._showBanner("Check PyIDM desktop app for the download prompt.", false);
+        backToIdle(15000);
       } else if (newState === PILL_STATES.ACCEPTED) {
         this.pillBtn.classList.add("accepted");
         this.labelEl.textContent = "Sent to PyIDM ✓";
@@ -518,6 +580,7 @@
         const sendPromise = Promise.resolve(
           this.onSelect ? this.onSelect(option) : { ok: false, offline: true, reason: "No handler configured" }
         );
+        // S3A: Aligned timeout budget.
         const timeoutPromise = new Promise((resolve) => {
           timeoutId = setTimeout(
             () => resolve({ ok: false, offline: true, reason: "Request timed out — PyIDM desktop app did not respond." }),
@@ -529,7 +592,12 @@
         if (this.isDestroyed || reqSeq !== this._requestSeq) return;
 
         if (result && result.ok === true) {
-          this.setState(PILL_STATES.ACCEPTED);
+          // S3A: Handle prompted state.
+          if (result.status === "prompted") {
+             this.setState(PILL_STATES.PROMPTED);
+          } else {
+             this.setState(PILL_STATES.ACCEPTED);
+          }
           return;
         }
         const reason = U.sanitizeText(result && result.reason ? result.reason : "", 220);

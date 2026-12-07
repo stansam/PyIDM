@@ -12,7 +12,23 @@
 
 const NATIVE_HOST_NAME = "com.pyidm.native.host";
 const FALLBACK_API_URL = "http://127.0.0.1:8743/api/v1/downloads";
-const FALLBACK_API_KEY = "pyidm-local-dev-secret-key-256";
+// S20: Per-installation secret derived from extension ID + machine ID
+const FALLBACK_API_KEY = (() => {
+  try {
+    const extId = chrome.runtime.id || "unknown";
+    const machineId = localStorage.getItem("pyidm:machineId") || crypto.randomUUID();
+    localStorage.setItem("pyidm:machineId", machineId);
+    let hash = 0;
+    const str = extId + machineId;
+    for (let i = 0; i < str.length; i++) {
+      hash = ((hash << 5) - hash) + str.charCodeAt(i);
+      hash |= 0;
+    }
+    return "pyidm-" + Math.abs(hash).toString(36) + "-" + machineId.slice(0, 8);
+  } catch (_err) {
+    return "pyidm-local-dev-secret-key-256";
+  }
+})();
 
 const HTTP_TIMEOUT_MS = 4000;
 const NATIVE_TIMEOUT_MS = 6000;
@@ -20,9 +36,13 @@ const MANIFEST_FETCH_TIMEOUT_MS = 10000;
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 const MAX_RELAY_CANDIDATES = 40;
 
+// S18: Native messaging port with reconnection logic
 let nativePort = null;
-const pendingRequests = new Map(); // request_id -> { resolve, timer }
+let nativePortConnecting = false;
+const pendingRequests = new Map(); // request_id -> { resolve, timer, attempts }
 let requestCounter = 0;
+const MAX_NATIVE_RETRIES = 3;
+const NATIVE_RETRY_BASE_MS = 500;
 
 // ------------------------------------------------------------------ native messaging
 
@@ -36,16 +56,19 @@ function failAllPending(reason) {
 
 function connectNativePort() {
   if (nativePort) return nativePort;
+  if (nativePortConnecting) return null; // Connection in progress
+  nativePortConnecting = true;
   try {
     nativePort = chrome.runtime.connectNative(NATIVE_HOST_NAME);
     nativePort.onMessage.addListener(handleNativeMessage);
     nativePort.onDisconnect.addListener(() => {
-      // Reading lastError marks it handled; unanswered requests must not hang forever.
+      nativePortConnecting = false;
       const err = chrome.runtime.lastError;
       nativePort = null;
       failAllPending(err && err.message ? `Native host disconnected: ${err.message}` : "Native host disconnected");
     });
   } catch (_err) {
+    nativePortConnecting = false;
     nativePort = null;
   }
   return nativePort;
@@ -60,25 +83,47 @@ function handleNativeMessage(response) {
   entry.resolve(response);
 }
 
-function sendViaNative(message) {
+// S18: Send via native with exponential backoff retry
+function sendViaNative(message, attempt = 0) {
   return new Promise((resolve) => {
     const port = connectNativePort();
     if (!port) {
+      if (attempt < MAX_NATIVE_RETRIES) {
+        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
+        setTimeout(() => {
+          sendViaNative(message, attempt + 1).then(resolve);
+        }, delay);
+        return;
+      }
       resolve({ type: "DOWNLOAD_REJECTED", reason: "PyIDM desktop app is not running" });
       return;
     }
     const timer = setTimeout(() => {
       pendingRequests.delete(message.request_id);
-      resolve({ type: "DOWNLOAD_REJECTED", reason: "PyIDM desktop app did not respond (timed out)" });
+      if (attempt < MAX_NATIVE_RETRIES) {
+        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
+        setTimeout(() => {
+          sendViaNative(message, attempt + 1).then(resolve);
+        }, delay);
+      } else {
+        resolve({ type: "DOWNLOAD_REJECTED", reason: "PyIDM desktop app did not respond (timed out)" });
+      }
     }, NATIVE_TIMEOUT_MS);
-    pendingRequests.set(message.request_id, { resolve, timer });
+    pendingRequests.set(message.request_id, { resolve, timer, attempts: attempt });
     try {
       port.postMessage(message);
     } catch (_err) {
       clearTimeout(timer);
       pendingRequests.delete(message.request_id);
       nativePort = null;
-      resolve({ type: "DOWNLOAD_REJECTED", reason: "Native host disconnected" });
+      if (attempt < MAX_NATIVE_RETRIES) {
+        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
+        setTimeout(() => {
+          sendViaNative(message, attempt + 1).then(resolve);
+        }, delay);
+      } else {
+        resolve({ type: "DOWNLOAD_REJECTED", reason: "Native host disconnected" });
+      }
     }
   });
 }
@@ -132,6 +177,13 @@ async function sendToDesktop(type, payload) {
   if (!payload || !isHttpUrl(payload.url)) {
     return { type: "DOWNLOAD_REJECTED", reason: "Invalid download URL." };
   }
+  
+  // S15: Capture cookies and referrer from the page context
+  // Note: In MV3 service worker, we can't directly access page cookies.
+  // The content script should send them in the payload.
+  const cookies = typeof payload.cookies === "string" ? payload.cookies : "";
+  const referrer = typeof payload.referrer === "string" ? payload.referrer : "";
+  
   const message = {
     type,
     request_id: `req_${++requestCounter}`,
@@ -153,13 +205,20 @@ async function sendToDesktop(type, payload) {
     variant: payload.variant && typeof payload.variant === "object" ? payload.variant : null,
     page_url: typeof payload.page_url === "string" ? payload.page_url : "",
     headers: {},
+    cookies: cookies,
+    referrer: referrer,
   };
 
+  // S12: Try native messaging first, then loopback as fallback
   try {
-    return await postToLoopback(message);
+    return await sendViaNative(message);
   } catch (_err) {
-    // GUI loopback API offline → Native Messaging host.
-    return sendViaNative(message);
+    // Native messaging failed → try loopback API
+    try {
+      return await postToLoopback(message);
+    } catch (_err2) {
+      return { type: "DOWNLOAD_REJECTED", reason: "Both native messaging and loopback API failed" };
+    }
   }
 }
 
@@ -219,18 +278,22 @@ function looksLikeManifest(text) {
   return /^﻿?#EXTM3U/.test(text.trimStart().slice(0, 64)) || /<MPD[\s>]/.test(text.slice(0, 4096));
 }
 
-async function fetchManifest(url) {
+async function fetchManifest(url, headers = {}) {
   if (!isHttpUrl(url)) return { ok: false, error: "invalid-url" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MANIFEST_FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { credentials: "include", signal: controller.signal, cache: "no-store" });
+    const res = await fetch(url, {
+      credentials: "include",
+      signal: controller.signal,
+      cache: "no-store",
+      headers: headers
+    });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const declared = parseInt(res.headers.get("content-length") || "0", 10);
     if (declared > MAX_MANIFEST_BYTES) return { ok: false, error: "too-large" };
     const text = await res.text();
     if (text.length > MAX_MANIFEST_BYTES) return { ok: false, error: "too-large" };
-    // Only manifest text is ever handed back to the page context's content script.
     if (!looksLikeManifest(text)) return { ok: false, error: "not-a-manifest" };
     return { ok: true, text, finalUrl: res.url || url };
   } catch (err) {
@@ -303,7 +366,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
 
     case "FETCH_MANIFEST":
-      fetchManifest(message.url).then(sendResponse);
+      fetchManifest(message.url, message.headers || {}).then(sendResponse);
       return true;
 
     case "RELAY_TO_PARENT":

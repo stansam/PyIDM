@@ -62,6 +62,10 @@
 
     _ensureOverlay(player) {
       if (!player || !player.element) return null;
+      // S4B: Respect centralized eligibility decision.
+      const info = this.coordinator.registry.describe(player);
+      if (!info.eligible) return null;
+
       let overlay = this.overlays.get(player.id);
       if (overlay && !overlay.isDestroyed && overlay.video === player.element) return overlay;
       if (overlay) overlay.destroy();

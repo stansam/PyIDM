@@ -89,9 +89,9 @@ def build_extensions() -> None:
     _write_target(CHROME_LEGACY_DIR, "manifest.chromium.json", background, content, bridge)
     _write_target(FIREFOX_DIST, "manifest.firefox.json", background, content, bridge)
 
-    print(f"✓ Chromium bundle created at: {CHROMIUM_DIST}")
-    print(f"✓ Firefox bundle created at: {FIREFOX_DIST}")
-    print(f"✓ Legacy Chrome bundle updated at: {CHROME_LEGACY_DIR}")
+    print(f"DONE: Chromium bundle created at: {CHROMIUM_DIST}")
+    print(f"DONE: Firefox bundle created at: {FIREFOX_DIST}")
+    print(f"DONE: Legacy Chrome bundle updated at: {CHROME_LEGACY_DIR}")
 
 
 if __name__ == "__main__":

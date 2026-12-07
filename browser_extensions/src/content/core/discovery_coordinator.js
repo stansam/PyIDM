@@ -413,26 +413,35 @@
         if (m._superseded) continue;
         const player = resolve(m);
         if (!player) continue;
+
+        // S4B: Explicitly owned candidates from advertisement/preview players are dropped here.
+        if (!infos.get(player.id).eligible && m.playerId !== C.UNASSIGNED_PLAYER) continue;
+
         if (!N.validate(m, { pageUrls }).ok) continue;
         perPlayer.get(player.id).push(m);
       }
 
       // 4. Normalise, dedupe, sort, status, publish.
       for (const player of players) {
-        const title = this._titleFor(player);
-        const options = N.sortOptions(
-          N.dedupeOptions(
-            perPlayer
-              .get(player.id)
-              .map((m) => N.toOption(m, { playerId: player.id, title: m.title || title }))
-              .filter(Boolean)
-          )
-        );
-        const status = this._statusFor(player, options);
+        const info = infos.get(player.id);
+        // S4B: If player is ineligible, it gets zero options and an unsupported status.
+        const options = info.eligible 
+          ? N.sortOptions(
+              N.dedupeOptions(
+                perPlayer
+                  .get(player.id)
+                  .map((m) => N.toOption(m, { playerId: player.id, title: m.title || this._titleFor(player) }))
+                  .filter(Boolean)
+              )
+            )
+          : [];
+
+        const status = this._statusFor(player, options, info);
+        // S7B: Include variant and companion details in signature.
         const signature = JSON.stringify([
           status.state,
           status.reason,
-          options.map((o) => [o.id, o.label, o.meta, o.filename, o.isDrm, o.resourceLabel]),
+          options.map((o) => [o.id, o.label, o.meta, o.filename, o.isDrm, o.resourceLabel, o.variant, o.companionAudioUrl]),
         ]);
         this._lastResults.set(player.id, { options, status });
         if (this._published.get(player.id) !== signature) {
@@ -518,19 +527,25 @@
       return pool.slice().sort((a, b) => score(b) - score(a))[0];
     }
 
-    _statusFor(player, options) {
+    _statusFor(player, options, info) {
       const S = C.DISCOVERY_STATES;
+      if (!info.eligible) {
+        return { state: S.UNSUPPORTED, reason: "Ineligible player (ad, preview or hidden)" };
+      }
+
       const downloadable = options.filter((o) => !o.isDrm);
       if (downloadable.length) {
         this._clearGraceTimer(player.id);
         return { state: S.READY, reason: "" };
       }
+
       if (options.length && options.every((o) => o.isDrm)) {
         return { state: S.UNSUPPORTED, reason: "This stream is DRM-protected and can't be downloaded." };
       }
       if (player.signals.drm) {
         return { state: S.UNSUPPORTED, reason: "This media uses encrypted (DRM) playback and can't be downloaded." };
       }
+
       if (player.usesBlob && player.startedPlayingAt) {
         const elapsed = this.now() - player.startedPlayingAt;
         if (elapsed >= this.config.unsupportedGraceMs) {
@@ -541,6 +556,7 @@
         }
         this._armGraceTimer(player, this.config.unsupportedGraceMs - elapsed);
       }
+
       return {
         state: S.WAITING,
         reason: player.startedPlayingAt ? "Detecting available formats…" : "Play the media to detect available formats.",

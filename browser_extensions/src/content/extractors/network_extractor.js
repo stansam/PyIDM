@@ -72,12 +72,13 @@
           resourceType: mime.startsWith("audio/") ? "audio" : undefined,
           sizeBytes: isManifest ? null : o.sizeBytes,
           discoveryMethod: "network",
-          // The background saw real media headers (or a manifest request) for this URL.
-          verified: true,
+          // S5A: Verified only if the background saw real headers or it's a known manifest.
+          verified: Boolean(o.verified || isManifest || (mime && U.isMediaMime(mime))),
           observedAt: typeof o.observedAt === "number" ? o.observedAt : this.ctx.now(),
         });
       }
-      this.ctx.emit(candidates, "default");
+      // S5A: Switch to replace-per-frame to avoid stale accumulation.
+      this.ctx.replace("default", candidates);
     }
   }
 

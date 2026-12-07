@@ -114,10 +114,14 @@ function initStreamSniffer(onObservation) {
       // A (sub)frame navigating to a new document: its previous observations are history.
       if (details.type === "main_frame") {
         clearTabMedia(details.tabId);
+        // S17: Notify content script to clear frame media store
+        onObservation(details.tabId, 0, { action: "FRAME_MEDIA_CLEARED" }, true);
         return;
       }
       if (details.type === "sub_frame") {
         clearFrameMedia(details.tabId, details.frameId);
+        // S17: Notify content script to clear frame media store
+        onObservation(details.tabId, details.frameId, { action: "FRAME_MEDIA_CLEARED" }, true);
         return;
       }
       const url = details.url;
@@ -150,6 +154,7 @@ function initStreamSniffer(onObservation) {
       const mime = contentType.split(";")[0].trim();
 
       if (MANIFEST_MIMES.includes(mime)) {
+        // S16: Manifest observations are not verified (no media headers confirmed)
         emit(details.tabId, details.frameId, {
           url,
           kind: "manifest",
@@ -159,6 +164,7 @@ function initStreamSniffer(onObservation) {
           frameId: details.frameId,
           requestType: details.type,
           observedAt: Date.now(),
+          verified: false,
         });
         return;
       }
@@ -175,6 +181,7 @@ function initStreamSniffer(onObservation) {
       // Unknown size is acceptable only for genuine <video>/<audio> element loads.
       if (size ? size < minBytes : details.type !== "media") return;
 
+      // S16: Verified only when media response headers confirm valid media characteristics
       emit(details.tabId, details.frameId, {
         url,
         kind: "media",
@@ -185,6 +192,7 @@ function initStreamSniffer(onObservation) {
         frameId: details.frameId,
         requestType: details.type,
         observedAt: Date.now(),
+        verified: true,
       });
     },
     { urls: ["<all_urls>"] },

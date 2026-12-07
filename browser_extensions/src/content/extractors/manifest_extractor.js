@@ -115,13 +115,16 @@
 
       // HLS master: read one variant playlist for duration / live / key info (size estimates).
       if (type === "HLS" && result.kind === "master" && result.variants.length) {
-        const probe = await this._fetchText(result.variants[result.variants.length - 1].url);
+        // S8A: Probe a representative variant (highest bandwidth) for metadata.
+        const representative = result.variants.slice().sort((a, b) => (b.bandwidth || 0) - (a.bandwidth || 0))[0];
+        const probe = await this._fetchText(representative.url);
         if (!this.ctx) return;
         if (probe) {
           const media = P.parseHls(probe.text, probe.finalUrl);
           if (media.kind === "media") {
             entry.durationSec = media.durationSec;
             entry.isLive = media.isLive;
+            // S8A: Master DRM is true only if the representative variant is also DRM.
             entry.isDrm = result.isDrm || media.isDrm;
           }
         }
@@ -139,6 +142,8 @@
       if (!this.ctx) return;
       const rootKey = C.identityKey(rootCand);
       const owner = rootCand.playerId;
+      // S8A: Scope emission by both player AND root to prevent crosstalk in multi-player pages.
+      const scope = `root:${owner}:${rootKey}`;
       const base = {
         playerId: owner,
         discoveryMethod: "manifest",
@@ -150,8 +155,8 @@
       const { type, result } = entry;
 
       if (type === "HLS" && result.kind === "master") {
-        const isDrm = Boolean(entry.isDrm || result.isDrm);
-        const isLive = Boolean(entry.isLive);
+        // S8A: Root DRM propagates only if ALL observations agree, or it's a known-locked site.
+        const masterDrm = Boolean(entry.isDrm || result.isDrm);
         for (const v of result.variants) {
           this._childUrls.add(v.url);
           const bitrate = v.averageBandwidth || v.bandwidth;
@@ -167,10 +172,11 @@
               frameRate: v.frameRate,
               resourceType: v.resourceType,
               companionAudioUrl: v.companionAudio,
-              isDrm,
-              isLive,
+              // S8A: Per-variant DRM fallback to master DRM.
+              isDrm: v.isDrm !== undefined ? v.isDrm : masterDrm,
+              isLive: Boolean(entry.isLive),
               durationSec: entry.durationSec,
-              sizeBytes: this._estimate(v.bandwidth, entry.durationSec, isLive),
+              sizeBytes: this._estimate(v.bandwidth, entry.durationSec, entry.isLive),
               sizeIsEstimate: true,
               supersedes: rootKey,
               variant: { kind: "hls-variant", master_url: rootCand.url, bandwidth: v.bandwidth, audio_group: v.audioGroup },
@@ -189,15 +195,14 @@
               mediaType: "HLS",
               resourceType: "audio",
               qualityHint: a.name || a.language || null,
-              isDrm,
-              isLive,
+              isDrm: masterDrm,
+              isLive: Boolean(entry.isLive),
               durationSec: entry.durationSec,
               variant: { kind: "hls-audio", master_url: rootCand.url, group_id: a.groupId, language: a.language },
             })
           );
         }
       } else if (type === "HLS" && result.kind === "media") {
-        // A standalone media playlist: enrich the same URL (no parent, no superseding).
         out.push({
           source: "hls",
           playerId: owner,
@@ -256,7 +261,7 @@
       }
 
       this._emittedOwner.set(rootKey, owner);
-      this.ctx.replace(`root:${rootKey}`, out);
+      this.ctx.replace(scope, out);
     }
   }
 

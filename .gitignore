@@ -60,3 +60,27 @@ Thumbs.db
 
 /pics/
 temp/
+
+Auto-Approve
+Run these actions without asking for permission. Only enable for actions you fully trust and if you understand the security risks.
+
+You can configure a keyboard shortcut for this setting in your IDE preferences.
+
+
+Read
+
+Write
+
+MCP
+
+Mode
+
+Subtasks
+
+Execute
+
+Question
+Max Count:
+Max Cost:
+$
+Automatically make requests up to these limits before asking for approval to continue.

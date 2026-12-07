@@ -164,12 +164,23 @@
         rect = null;
       }
       const area = rect ? rect.width * rect.height : 0;
+      const visible = rect ? M.isMediaVisible(el, this.win, rect) : false;
+      const playing = el.paused === false && !el.ended;
+      const preview = M.isLikelyPreviewLoop(el, rect);
+      const adLike = M.isAdLikeElement(el);
+
+      // S4B: Centralized eligibility decision.
+      // A player is eligible for an overlay ONLY if it is not an ad, not a tiny preview,
+      // and meets minimum size/visibility requirements.
+      const eligible = !adLike && !preview && visible && area >= 120 * 90;
+
       return {
         area,
-        visible: rect ? M.isMediaVisible(el, this.win, rect) : false,
-        playing: el.paused === false && !el.ended,
-        preview: M.isLikelyPreviewLoop(el, rect),
-        adLike: M.isAdLikeElement(el),
+        visible,
+        playing,
+        preview,
+        adLike,
+        eligible,
       };
     }
 

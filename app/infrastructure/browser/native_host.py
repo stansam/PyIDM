@@ -133,6 +133,20 @@ class NativeMessagingHost:
                 "reason": f"Invalid URL: {ex}",
             }
 
+        # S11: Parse rich metadata from message
+        media_type = str(message.get("media_type", "PROGRESSIVE")).strip()
+        resource_type = str(message.get("resource_type", "")).strip() or None
+        width = message.get("width")
+        height = message.get("height")
+        bitrate = message.get("bitrate")
+        codecs = str(message.get("codecs", "")).strip() or None
+        is_live = bool(message.get("is_live", False))
+        companion_audio_url = str(message.get("companion_audio_url", "")).strip() or None
+        variant = message.get("variant") if isinstance(message.get("variant"), Mapping) else None
+        quality = str(message.get("quality", "")).strip() or None
+        container = str(message.get("container", "mp4")).strip().lstrip(".")
+        referrer = str(message.get("referrer", "")).strip() or None
+
         # Parse request headers
         raw_headers = message.get("headers")
         custom_headers = (
@@ -150,10 +164,11 @@ class NativeMessagingHost:
         page_url = message.get("page_url")
         if isinstance(page_url, str) and page_url.strip() and not custom_headers.get("referer"):
             custom_headers = custom_headers.with_header("Referer", page_url.strip())
+        if referrer and not custom_headers.get("referer"):
+            custom_headers = custom_headers.with_header("Referer", referrer)
 
         # Resolve filename
         suggested_title = message.get("title")
-        container = str(message.get("container", "mp4")).strip().lstrip(".")
         if suggested_title:
             cleaned_title = str(suggested_title).strip()
             if not cleaned_title.lower().endswith(f".{container.lower()}"):
@@ -166,19 +181,35 @@ class NativeMessagingHost:
         }
         filename = FilenameResolver.resolve(cleaned_title, url, existing_names)
 
-        # 1. Forward to running PyIDM desktop GUI if active
+        # S13: Native host manages downloads independently when GUI unavailable,
+        # forwards dialog requests when GUI is running
         api_port = self.container.settings.api_port
         api_url = f"http://127.0.0.1:{api_port}/api/v1/downloads"
         secret = self.container.settings.api_secret_key
 
+        # Prepare full payload for GUI
+        forward_payload = {
+            "url": url.raw,
+            "filename": filename,
+            "headers": custom_headers.to_dict(),
+            "page_url": page_url,
+            "size_str": str(message.get("quality", "")),
+            # S11: Include rich metadata
+            "media_type": media_type,
+            "resource_type": resource_type,
+            "width": width,
+            "height": height,
+            "bitrate": bitrate,
+            "codecs": codecs,
+            "is_live": is_live,
+            "companion_audio_url": companion_audio_url,
+            "variant": variant,
+            "quality": quality,
+            "container": container,
+            "cookies": cookies,
+        }
+
         try:
-            forward_payload = {
-                "url": url.raw,
-                "filename": filename,
-                "headers": custom_headers.to_dict(),
-                "page_url": page_url,
-                "size_str": str(message.get("quality", "")),
-            }
             resp = self.container.http_client._client.post(
                 api_url,
                 json=forward_payload,

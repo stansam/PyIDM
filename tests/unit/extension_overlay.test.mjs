@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const overlayMod = require("../../browser_extensions/src/content/overlay.js");
-const contentMod = require("../../browser_extensions/src/content/content.js");
+const overlayMod = require("../../browser_extensions/src/content/ui/overlay.js");
+const contentMod = require("../../browser_extensions/src/content/bootstrap.js");
 
 const {
   MEDIA_TYPES,

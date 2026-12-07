@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import threading
 
@@ -21,11 +22,25 @@ from app.shared.constants import API_KEY_HEADER_NAME
 
 
 class AddDownloadPayload(BaseModel):
+    """Extended payload matching MediaDownloadRequest for full metadata preservation (S11)."""
     url: str
     filename: str | None = None
     headers: dict[str, str] | None = None
     page_url: str | None = None
     size_str: str | None = None
+    # S11: Rich metadata fields
+    media_type: str | None = None
+    resource_type: str | None = None
+    width: int | None = None
+    height: int | None = None
+    bitrate: int | None = None
+    codecs: str | None = None
+    is_live: bool | None = None
+    companion_audio_url: str | None = None
+    variant: dict[str, object] | None = None
+    quality: str | None = None
+    container: str | None = None
+    cookies: str | None = None
 
 
 def create_browser_api_app(container: Container) -> FastAPI:
@@ -71,19 +86,79 @@ def create_browser_api_app(container: Container) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
+        # S11: Prepare full metadata dict for the signal
+        metadata = {
+            "media_type": payload.media_type,
+            "resource_type": payload.resource_type,
+            "width": payload.width,
+            "height": payload.height,
+            "bitrate": payload.bitrate,
+            "codecs": payload.codecs,
+            "is_live": payload.is_live,
+            "companion_audio_url": payload.companion_audio_url,
+            "variant": payload.variant,
+            "quality": payload.quality,
+            "container": payload.container,
+            "cookies": payload.cookies,
+        }
+
         if container.settings.show_browser_download_dialog:
+            # S14: Synchronous wait for dialog result using asyncio.Event
+            result_event = asyncio.Event()
+            result_container: dict[str, object] = {
+                "status": None,
+                "download_id": None,
+                "final_url": None,
+                "final_filename": None,
+                "final_dir": None,
+                "final_connections": None
+            }
+
+            def on_dialog_result(status: str, download_id: str = "", final_url: str = "", final_filename: str = "", final_dir: str = "", final_connections: int = 0) -> None:
+                result_container.update({
+                    "status": status,
+                    "download_id": download_id,
+                    "final_url": final_url,
+                    "final_filename": final_filename,
+                    "final_dir": final_dir,
+                    "final_connections": final_connections,
+                })
+                result_event.set()
+
+            # Connect one-shot handler
+            handler_id = container.signal_emitter.browser_download_confirmed.connect(on_dialog_result)
+            
+            # Emit extended signal with metadata
             container.signal_emitter.browser_download_requested.emit(
                 payload.url,
                 payload.filename or "",
                 payload.page_url or "",
                 payload.size_str or "",
                 container.settings.default_connections,
+                metadata,
             )
-            return {"status": "prompted", "url": payload.url}
+
+            try:
+                # Wait for dialog with timeout
+                await asyncio.wait_for(result_event.wait(), timeout=60.0)
+            except asyncio.TimeoutError:
+                container.signal_emitter.browser_download_confirmed.disconnect(handler_id)
+                raise HTTPException(status_code=408, detail="Dialog timeout")
+            finally:
+                container.signal_emitter.browser_download_confirmed.disconnect(handler_id)
+
+            if result_container["status"] == "accepted":
+                download_id_val = result_container["download_id"]
+                return {"status": "prompted", "url": payload.url, "download_id": str(download_id_val) if download_id_val else ""}
+            else:
+                return {"status": "cancelled", "url": payload.url}
 
         custom_h = HttpHeaders(payload.headers) if payload.headers else HttpHeaders()
         if payload.page_url and not custom_h.get("referer"):
             custom_h = custom_h.with_header("Referer", payload.page_url)
+        # S15: Add cookies from payload
+        if payload.cookies and not custom_h.get("cookie"):
+            custom_h = custom_h.with_header("Cookie", payload.cookies)
 
         existing_names = {d.filename for d in container.download_repo.get_all()}
         filename = FilenameResolver.resolve(payload.filename, url, existing_names)

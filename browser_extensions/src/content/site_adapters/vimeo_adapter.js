@@ -59,6 +59,11 @@
       if (!config) config = readInlineConfig(actx.document);
       if (!config || !config.request || !config.request.files) return [];
 
+      // S10A: Verify config identity against current location to prevent stale metadata.
+      const loc = actx.window.location;
+      const clipId = /^\/(?:video\/)?(\d+)/.exec(loc.pathname)?.[1];
+      if (clipId && config.video && String(config.video.id) !== clipId) return [];
+
       const video = config.video || {};
       const title = U.sanitizeText(video.title || "", 200) || null;
       this._title = title;

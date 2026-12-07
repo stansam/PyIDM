@@ -16,7 +16,10 @@ class DownloadSignalEmitter(QObject):
     status_changed = Signal(str, str)
     error_occurred = Signal(str, str)
     download_completed = Signal(str)
-    browser_download_requested = Signal(str, str, str, str, int)
+    # S11: Extended signal with full metadata
+    browser_download_requested = Signal(str, str, str, str, int, dict)
+    # S14: Signal for dialog confirmation result
+    browser_download_confirmed = Signal(str, str, str, str, str, int)
     download_added = Signal(str)
 
     def report_progress(self, download_id: DownloadId, progress: DownloadProgress) -> None:

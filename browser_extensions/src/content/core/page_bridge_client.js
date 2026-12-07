@@ -56,7 +56,8 @@
     /** Ask the MAIN world for data (e.g. "videojs", "jwplayer", "youtube", "vimeo"). Resolves null on timeout. */
     request(probe, params = {}, timeoutMs = 1500) {
       if (!this.doc || typeof this.doc.dispatchEvent !== "function") return Promise.resolve(null);
-      const id = `q${++this._seq}_${Math.random().toString(36).slice(2, 8)}`;
+      // S10A: Stronger request IDs to prevent page spoofing.
+      const id = `q${++this._seq}_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           this._pending.delete(id);

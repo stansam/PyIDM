@@ -54,18 +54,17 @@
     merged.sizeBytes = exact ? exact.sizeBytes : estimate ? estimate.sizeBytes : null;
     merged.sizeIsEstimate = !exact && Boolean(estimate);
 
-    // Manifest/site-adapter resource types are authoritative; otherwise a specific type beats
-    // the generic "combined" default that DOM/network observations fall back to.
     const authoritative = sorted.find((o) => o.discoveryMethod === "site-adapter" || o.discoveryMethod === "manifest");
     const specific = sorted.find((o) => o.resourceType !== C.RESOURCE_TYPES.COMBINED);
     if (authoritative) merged.resourceType = authoritative.resourceType;
     else if (specific) merged.resourceType = specific.resourceType;
-    // A manifest-typed observation beats a PROGRESSIVE guess.
     const streamTyped = sorted.find((o) => o.mediaType !== C.STREAM_TYPES.PROGRESSIVE);
     if (streamTyped) merged.mediaType = streamTyped.mediaType;
 
     merged.verified = sorted.some((o) => o.verified);
-    merged.isDrm = sorted.some((o) => o.isDrm);
+    // S6A: DRM is true ONLY if confirmed by authoritative/verified sources, avoiding false flags from mixed masters.
+    const drmConfirmed = sorted.filter((o) => o.isDrm && (o.verified || o.discoveryMethod === "site-adapter" || o.discoveryMethod === "manifest"));
+    merged.isDrm = drmConfirmed.length > 0 && drmConfirmed.length >= sorted.length / 2;
     merged.isLive = sorted.some((o) => o.isLive);
     const times = sorted.map((o) => o.observedAt).filter((t) => typeof t === "number");
     merged.observedAt = times.length ? Math.min(...times) : null;
@@ -80,17 +79,20 @@
     const ext = U.urlExtension(c.url);
     if (KNOWN_CONTAINERS.has(ext)) return ext;
     if (c.mediaType === C.STREAM_TYPES.HLS || c.mediaType === C.STREAM_TYPES.DASH) {
-      // Streams are remuxed by the desktop; these are the output containers it produces.
       if (c.mimeType === "video/webm" || c.mimeType === "audio/webm") return isAudio ? "weba" : "webm";
       return isAudio ? "m4a" : "mp4";
     }
-    return null; // genuinely unknown — never pretend it's an MP4
+    return null;
   }
 
   /** @returns {{ok:boolean, reason?:string}} */
   function validate(c, env = {}) {
     if (!c || !U.isHttpUrl(c.url)) return { ok: false, reason: "non-http-url" };
-    if (env.pageUrls && env.pageUrls.has(c.url)) return { ok: false, reason: "page-url" };
+    // S6A: Allow direct-media page URLs if verified or carrying explicit container/media extension.
+    if (env.pageUrls && env.pageUrls.has(c.url)) {
+      const ext = U.urlExtension(c.url);
+      if (!c.verified && !KNOWN_CONTAINERS.has(ext)) return { ok: false, reason: "page-url" };
+    }
     if (c.mimeType && NON_MEDIA_MIME_RE.test(c.mimeType) && !U.HLS_MIMES.has(c.mimeType)) {
       return { ok: false, reason: "non-media-mime" };
     }
@@ -199,10 +201,19 @@
     };
   }
 
-  /** Format signature — two options are only "the same" if ALL of these match and are known. */
+  /** Format signature — two options are only "the same" if ALL core media attributes match. */
   function formatSignature(o) {
-    if (!o.bitrate || !o.container) return null; // too little info to prove equality → keep both
-    return [o.mediaType, o.resourceType, o.container, o.width || 0, o.height || 0, o.bitrate, (o.codecs || "").toLowerCase(), o.sizeBytes || 0].join("|");
+    if (!o.bitrate && !o.width && !o.height) return null; // not enough data to compare
+    // Core attributes: type, container, resolution, bitrate. 
+    // Size and codecs are excluded as they can be estimated or vary across mirrors.
+    return [
+      o.mediaType,
+      o.resourceType,
+      o.container || "unknown",
+      o.width || 0,
+      o.height || 0,
+      o.bitrate || 0
+    ].join("|");
   }
 
   function dedupeOptions(options) {
@@ -212,12 +223,22 @@
     for (const opt of options) {
       if (seenIds.has(opt.id)) continue;
       seenIds.add(opt.id);
+
       const sig = formatSignature(opt);
       if (sig) {
         const existing = seenSignatures.get(sig);
         if (existing) {
-          // CDN mirror of an identical rendition: keep the first, remember the alternate.
-          existing.alternateUrls = (existing.alternateUrls || []).concat(opt.url).slice(0, 4);
+          // Mirror detected: store the URL for fallback, but keep the one with better metadata.
+          if (!existing.alternateUrls) existing.alternateUrls = [];
+          if (existing.alternateUrls.length < 5 && !existing.alternateUrls.includes(opt.url)) {
+             existing.alternateUrls.push(opt.url);
+          }
+          // If the new observation has more metadata (like size or codecs), merge it.
+          if (!existing.sizeBytes && opt.sizeBytes) {
+             existing.sizeBytes = opt.sizeBytes;
+             existing.sizeStr = opt.sizeStr;
+          }
+          if (!existing.codecs && opt.codecs) existing.codecs = opt.codecs;
           continue;
         }
         seenSignatures.set(sig, opt);

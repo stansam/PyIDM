@@ -105,6 +105,12 @@
       // Legacy media_type kept for the existing desktop API (AUDIO_ONLY for progressive audio files).
       const legacyType =
         option.mediaType === "PROGRESSIVE" && option.resourceType === "audio" ? "AUDIO_ONLY" : option.mediaType;
+      
+      // S15: Capture cookies and referrer
+      // Note: document.cookie only returns non-HttpOnly cookies
+      const cookies = typeof document !== "undefined" ? document.cookie : "";
+      const referrer = typeof document !== "undefined" ? document.referrer : "";
+      
       return {
         url: option.url,
         title: option.title,
@@ -123,6 +129,8 @@
         companion_audio_url: option.companionAudioUrl || null,
         variant: option.variant || null,
         page_url: pageUrl || "",
+        cookies: cookies,
+        referrer: referrer,
       };
     }
 
