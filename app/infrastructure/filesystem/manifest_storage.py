@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from app.domain.downloads.value_objects.ids import DownloadId
@@ -29,7 +29,13 @@ class DownloadManifest:
     etag: str | None
     last_modified: str | None
     created_at: str
-    segments: list[SegmentRecord]
+    # S32A: Rich metadata for HLS/DASH/live streams
+    media_type: str | None = None
+    variant: dict[str, object] | None = None
+    companion_audio_url: str | None = None
+    is_live: bool = False
+    codecs: str | None = None
+    segments: list[SegmentRecord] = field(default_factory=list)
 
 
 class JsonManifestStorage:
@@ -66,6 +72,12 @@ class JsonManifestStorage:
                 etag=data.get("etag"),
                 last_modified=data.get("last_modified"),
                 created_at=data["created_at"],
+                # S32A: Load rich metadata
+                media_type=data.get("media_type"),
+                variant=data.get("variant"),
+                companion_audio_url=data.get("companion_audio_url"),
+                is_live=data.get("is_live", False),
+                codecs=data.get("codecs"),
                 segments=segments,
             )
         except Exception:

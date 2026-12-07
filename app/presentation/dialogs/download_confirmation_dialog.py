@@ -52,10 +52,12 @@ class SizeProbeThread(QThread):
 
     size_resolved = Signal(str, int)
 
-    def __init__(self, url: str, page_url: str | None = None) -> None:
+    def __init__(self, url: str, page_url: str | None = None, headers: dict[str, str] | None = None, cookies: str | None = None) -> None:
         super().__init__()
         self.url = url
         self.page_url = page_url
+        self.custom_headers = headers or {}
+        self.cookies = cookies or ""
 
     def run(self) -> None:
         try:
@@ -71,6 +73,10 @@ class SizeProbeThread(QThread):
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                 )
             }
+            # S24B: Use custom headers from metadata
+            headers.update(self.custom_headers)
+            if self.cookies:
+                headers["Cookie"] = self.cookies
             if self.page_url:
                 headers["Referer"] = self.page_url
 
@@ -110,6 +116,9 @@ class SizeProbeThread(QThread):
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                 )
             }
+            headers.update(self.custom_headers)
+            if self.cookies:
+                headers["Cookie"] = self.cookies
             if self.page_url:
                 headers["Referer"] = self.page_url
 
@@ -150,19 +159,21 @@ class DownloadConfirmationDialog(QDialog):
         page_url: str | None = None,
         default_connections: int = 4,
         start_probe: bool = True,
+        metadata: dict[str, object] | None = None,  # S22A, S25B: Rich metadata from Node 2
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.icons = get_icon_manager()
         self.raw_url = url
         self.page_url = page_url
+        self.metadata = metadata or {}
         self.selected_dir = default_dir or (Path.home() / "Downloads" / "PyIDM")
         self.start_immediately = True
         self._probe_thread: SizeProbeThread | None = None
 
         self.setWindowTitle("Download File Info — PyIDM")
         self.setWindowIcon(self.icons.get(IconName.DOWNLOAD, IconColor.PRIMARY))
-        self.resize(580, 290)
+        self.resize(580, 350)  # Slightly taller for variant picker
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
 
         layout = QVBoxLayout(self)
@@ -180,21 +191,25 @@ class DownloadConfirmationDialog(QDialog):
         form.addRow("URL:", self.url_edit)
 
         # 2. File Name & Extension Preservation Row
-        try:
-            parsed_url = DownloadUrl.parse(self.raw_url)
-            initial_name = FilenameResolver.resolve(suggested_filename, parsed_url, set())
-        except Exception:
-            initial_name = suggested_filename or "download.mp4"
-
-        # Sanitize extension: manifest extensions like .m3u8 should be converted to .mp4
-        raw_suffix = Path(initial_name).suffix.lower()
-        if raw_suffix in (".m3u8", ".mpd"):
-            initial_name = f"{Path(initial_name).stem}.mp4"
-            self.expected_extension = ".mp4"
-        elif raw_suffix in {".mp4", ".webm", ".mkv", ".mov", ".avi", ".ts", ".m4a", ".mp3", ".flv"}:
-            self.expected_extension = raw_suffix
+        # S27B: Trust container from metadata (authoritative from Node 1 normaliser)
+        container_from_meta = self.metadata.get("container")
+        if container_from_meta and isinstance(container_from_meta, str):
+            self.expected_extension = f".{container_from_meta.lstrip('.')}"
         else:
-            self.expected_extension = raw_suffix if raw_suffix else ".mp4"
+            try:
+                parsed_url = DownloadUrl.parse(self.raw_url)
+                initial_name = FilenameResolver.resolve(suggested_filename, parsed_url, set())
+            except Exception:
+                initial_name = suggested_filename or "download.mp4"
+
+            raw_suffix = Path(initial_name).suffix.lower()
+            if raw_suffix in (".m3u8", ".mpd"):
+                initial_name = f"{Path(initial_name).stem}.mp4"
+                self.expected_extension = ".mp4"
+            elif raw_suffix in {".mp4", ".webm", ".mkv", ".mov", ".avi", ".ts", ".m4a", ".mp3", ".flv"}:
+                self.expected_extension = raw_suffix
+            else:
+                self.expected_extension = raw_suffix if raw_suffix else ".mp4"
 
         stem = Path(initial_name).stem if Path(initial_name).suffix else initial_name
         self.filename_stem_edit = QLineEdit(stem)
@@ -204,15 +219,12 @@ class DownloadConfirmationDialog(QDialog):
         )
         self.filename_stem_edit.setToolTip("Edit file name (file extension and type are preserved automatically)")
 
-        # File format dropdown ensuring extension is locked & protected
+        # File format dropdown - S27B: Lock to metadata container, no user override
         self.ext_combo = QComboBox()
-        common_exts = [".mp4", ".webm", ".mkv"]
-        if self.expected_extension not in common_exts:
-            common_exts.insert(0, self.expected_extension)
-        for ext_item in common_exts:
-            self.ext_combo.addItem(ext_item)
+        self.ext_combo.addItem(self.expected_extension)
         self.ext_combo.setCurrentText(self.expected_extension)
-        self.ext_combo.setToolTip("File format extension")
+        self.ext_combo.setEnabled(False)  # Locked - container is authoritative from Node 1
+        self.ext_combo.setToolTip("File format (determined by source)")
 
         fn_layout = QHBoxLayout()
         fn_layout.addWidget(self.filename_stem_edit, 1)
@@ -230,7 +242,7 @@ class DownloadConfirmationDialog(QDialog):
         dir_layout.addWidget(browse_btn)
         form.addRow("Save To:", dir_layout)
 
-        # 4. Details Row (File Size & Category)
+        # 4. Details Row (File Size, Category, Variant, Live)
         details_layout = QHBoxLayout()
         clean_size = size_str.strip() if size_str and size_str.strip() else ""
         if clean_size and "Unknown" not in clean_size and "Master" not in clean_size:
@@ -253,6 +265,30 @@ class DownloadConfirmationDialog(QDialog):
         if cat_idx >= 0:
             self.category_combo.setCurrentIndex(cat_idx)
         details_layout.addWidget(self.category_combo)
+
+        # S25B: Variant picker for HLS/DASH
+        self.variant_combo = QComboBox()
+        self.variant_combo.setEnabled(False)
+        variant = self.metadata.get("variant")
+        if variant and isinstance(variant, dict):
+            media_type = self.metadata.get("media_type")
+            if media_type in ("HLS", "DASH"):
+                self.variant_combo.setEnabled(True)
+                # For now, show the variant quality/label
+                quality = variant.get("quality_label") or variant.get("quality") or "Auto"
+                self.variant_combo.addItem(f"{quality} (selected by browser)")
+                # Could add more variants if we had the full list
+
+        details_layout.addSpacing(24)
+        details_layout.addWidget(QLabel("Quality:"))
+        details_layout.addWidget(self.variant_combo)
+
+        # Live indicator
+        is_live = self.metadata.get("is_live", False)
+        if is_live:
+            live_label = QLabel("🔴 LIVE")
+            live_label.setStyleSheet("color: #ef4444; font-weight: bold;")
+            details_layout.addWidget(live_label)
 
         details_layout.addSpacing(24)
         details_layout.addWidget(QLabel("Connections:"))
@@ -278,14 +314,22 @@ class DownloadConfirmationDialog(QDialog):
 
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setStyleSheet("padding: 6px 14px;")
-        self.cancel_btn.clicked.connect(self.reject)
+        self.cancel_btn.clicked.connect(self._on_cancel)
         btn_layout.addWidget(self.cancel_btn)
 
         layout.addLayout(btn_layout)
 
         # Launch size probe worker thread if requested
         if start_probe:
-            self._probe_thread = SizeProbeThread(self.raw_url, page_url=self.page_url)
+            # S24B: Pass headers/cookies from metadata to probe thread
+            headers = self.metadata.get("headers")
+            cookies = self.metadata.get("cookies")
+            if isinstance(headers, dict):
+                headers_typed: dict[str, str] = {str(k): str(v) for k, v in headers.items()}
+            else:
+                headers_typed = {}
+            cookies_str = str(cookies) if cookies else ""
+            self._probe_thread = SizeProbeThread(self.raw_url, page_url=self.page_url, headers=headers_typed, cookies=cookies_str)
             self._probe_thread.size_resolved.connect(self._on_size_resolved)
             self._probe_thread.start()
 
@@ -305,6 +349,10 @@ class DownloadConfirmationDialog(QDialog):
             self.start_immediately = True
             self.accept()
 
+    def _on_cancel(self) -> None:
+        self.start_immediately = False
+        self.reject()
+
     def _validate(self) -> bool:
         if not self.filename_stem_edit.text().strip():
             QMessageBox.warning(self, "Invalid Filename", "File name cannot be empty.")
@@ -317,8 +365,8 @@ class DownloadConfirmationDialog(QDialog):
             self._probe_thread.wait(2000)
         super().closeEvent(event)  # type: ignore[arg-type]
 
-    def get_result(self) -> tuple[str, str, Path, int]:
-        """Returns (url, filename, destination_directory, connections).
+    def get_result(self) -> tuple[str, str, Path, int, DownloadCategory, dict[str, object]]:
+        """Returns (url, filename, destination_directory, connections, category, metadata).
 
         Guarantees that file type and file extension are strictly preserved upon renaming.
         """
@@ -330,10 +378,24 @@ class DownloadConfirmationDialog(QDialog):
             clean_stem = clean_stem[: -len(chosen_ext)]
 
         final_filename = f"{clean_stem}{chosen_ext}"
+        category = self.category_combo.currentData()
+
+        # Return metadata for downstream use
+        returned_metadata = {
+            "media_type": self.metadata.get("media_type"),
+            "variant": self.metadata.get("variant"),
+            "companion_audio_url": self.metadata.get("companion_audio_url"),
+            "is_live": self.metadata.get("is_live"),
+            "codecs": self.metadata.get("codecs"),
+            "cookies": self.metadata.get("cookies"),
+            "headers": self.metadata.get("headers"),
+        }
 
         return (
             self.url_edit.text().strip(),
             final_filename,
             self.selected_dir,
             self.conn_spin.value(),
+            category,
+            returned_metadata,
         )

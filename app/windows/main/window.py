@@ -25,8 +25,10 @@ from PySide6.QtWidgets import (
 )
 
 from app.application.container import Container
+from app.domain.downloads.enums.category import DownloadCategory
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
+from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.filename_resolver import FilenameResolver
 from app.domain.downloads.value_objects.headers import HttpHeaders
 from app.domain.downloads.value_objects.ids import create_download_id
@@ -356,12 +358,14 @@ class MainWindow(QMainWindow):
             self.container.download_manager.start_download(dl.id)
 
     def _on_browser_download_requested(
-        self, url_str: str, filename_str: str, page_url: str, size_str: str, connections: int
+        self, url_str: str, filename_str: str, page_url: str, size_str: str, connections: int, metadata: dict[str, object] | None = None
     ) -> None:
-        """Handle incoming download request from browser extension."""
+        """Handle incoming download request from browser extension (S21B, S22A)."""
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+        metadata = metadata or {}
 
         if self.container.settings.show_browser_download_dialog:
             dialog = DownloadConfirmationDialog(
@@ -371,18 +375,25 @@ class MainWindow(QMainWindow):
                 size_str=size_str or None,
                 page_url=page_url or None,
                 default_connections=connections or self.container.settings.default_connections,
+                metadata=metadata,  # S22A, S25B: Pass rich metadata to dialog
                 parent=self,
             )
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                final_url, final_name, dest_dir, conns = dialog.get_result()
+                # S23A: get_result now returns (url, filename, dir, connections, category, metadata)
+                final_url, final_name, dest_dir, conns, category, returned_metadata = dialog.get_result()
                 try:
                     url = DownloadUrl.parse(final_url)
                 except Exception:
+                    self.container.signal_emitter.browser_download_confirmed.emit("cancelled", "", "", "", "", 0)
                     return
 
                 headers = HttpHeaders()
                 if page_url:
                     headers = headers.with_header("Referer", page_url)
+                # S15: Add cookies from metadata
+                cookies_val = returned_metadata.get("cookies")
+                if isinstance(cookies_val, str) and cookies_val:
+                    headers = headers.with_header("Cookie", cookies_val)
 
                 dl = Download(
                     id=create_download_id(),
@@ -391,10 +402,22 @@ class MainWindow(QMainWindow):
                     filename=final_name,
                     custom_headers=headers,
                     connection_count=conns,
+                    category=category,  # S23A: Set category from dialog
+                    # S22A: Store rich metadata on download entity
+                    media_type=returned_metadata.get("media_type") if isinstance(returned_metadata.get("media_type"), str) else None,
+                    variant=returned_metadata.get("variant") if isinstance(returned_metadata.get("variant"), dict) else None,
+                    companion_audio_url=returned_metadata.get("companion_audio_url") if isinstance(returned_metadata.get("companion_audio_url"), str) else None,
+                    is_live=bool(returned_metadata.get("is_live")),
+                    codecs=returned_metadata.get("codecs") if isinstance(returned_metadata.get("codecs"), str) else None,
                 )
                 self.container.download_repo.save(dl)
                 self._refresh_downloads()
                 self.container.download_manager.start_download(dl.id)
+                # S28A: Emit confirmed signal for synchronous API wait
+                self.container.signal_emitter.browser_download_confirmed.emit("accepted", str(dl.id), final_url, final_name, str(dest_dir), conns)
+            else:
+                # User cancelled
+                self.container.signal_emitter.browser_download_confirmed.emit("cancelled", "", "", "", "", 0)
         else:
             try:
                 url = DownloadUrl.parse(url_str)
@@ -404,10 +427,14 @@ class MainWindow(QMainWindow):
             headers = HttpHeaders()
             if page_url:
                 headers = headers.with_header("Referer", page_url)
+            cookies_val = metadata.get("cookies")
+            if isinstance(cookies_val, str) and cookies_val:
+                headers = headers.with_header("Cookie", cookies_val)
 
             existing_names = {d.filename for d in self.container.download_repo.get_all()}
             final_name = FilenameResolver.resolve(filename_str, url, existing_names)
 
+            media_type_val = metadata.get("media_type")
             dl = Download(
                 id=create_download_id(),
                 url=url,
@@ -415,6 +442,12 @@ class MainWindow(QMainWindow):
                 filename=final_name,
                 custom_headers=headers,
                 connection_count=connections or self.container.settings.default_connections,
+                category=CategoryClassifier.classify(media_type_val if isinstance(media_type_val, str) else None, final_name),
+                media_type=media_type_val if isinstance(media_type_val, str) else None,
+                variant=metadata.get("variant") if isinstance(metadata.get("variant"), dict) else None,
+                companion_audio_url=metadata.get("companion_audio_url") if isinstance(metadata.get("companion_audio_url"), str) else None,
+                is_live=bool(metadata.get("is_live")),
+                codecs=metadata.get("codecs") if isinstance(metadata.get("codecs"), str) else None,
             )
             self.container.download_repo.save(dl)
             self._refresh_downloads()

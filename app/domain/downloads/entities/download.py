@@ -48,6 +48,12 @@ class Download:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     completed_at: datetime | None = None
+    # S22A: Rich metadata for HLS/DASH/live streams
+    media_type: str | None = None
+    variant: dict[str, object] | None = None
+    companion_audio_url: str | None = None
+    is_live: bool = False
+    codecs: str | None = None
 
     def transition_to(self, new_status: DownloadStatus) -> None:
         """Validate and apply a state machine transition."""

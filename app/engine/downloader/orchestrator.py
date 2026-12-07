@@ -116,6 +116,19 @@ class DownloadOrchestrator:
             segments = self.segment_repo.get_by_download_id(self.download.id)
             temp_dir = self.manifest_storage.get_manifest_path(self.download.id).parent
 
+            # S35A: Verify temp file integrity on manifest load
+            for seg in segments:
+                if seg.temp_file_path and seg.temp_file_path.exists() and seg.downloaded_bytes > 0:
+                    actual_size = seg.temp_file_path.stat().st_size
+                    if actual_size != seg.downloaded_bytes:
+                        # Truncate or delete corrupted temp file
+                        if actual_size > seg.downloaded_bytes:
+                            with open(seg.temp_file_path, "r+b") as f:
+                                f.truncate(seg.downloaded_bytes)
+                        else:
+                            seg.downloaded_bytes = 0
+                            seg.temp_file_path.unlink(missing_ok=True)
+
             if not segments:
                 temp_dir.mkdir(parents=True, exist_ok=True)
                 if self.download.strategy == DownloadStrategy.SEGMENTED and self.download.total_size > 0:
@@ -148,6 +161,12 @@ class DownloadOrchestrator:
                     etag=self.download.etag,
                     last_modified=self.download.last_modified,
                     created_at=datetime.now(UTC).isoformat(),
+                    # S32A: Rich metadata
+                    media_type=self.download.media_type,
+                    variant=self.download.variant,
+                    companion_audio_url=self.download.companion_audio_url,
+                    is_live=self.download.is_live,
+                    codecs=self.download.codecs,
                     segments=[
                         SegmentRecord(
                             id=str(s.id),
@@ -162,6 +181,17 @@ class DownloadOrchestrator:
                     ],
                 )
                 self.manifest_storage.save(manifest)
+            else:
+                # S30B: Resume - recalculate ranges preserving existing segment boundaries
+                if self.download.strategy == DownloadStrategy.SEGMENTED and self.download.total_size > 0:
+                    ranges = SegmentCalculator.calculate_resume(
+                        segments, self.download.total_size, self.download.connection_count
+                    )
+                    # Update segment byte ranges to match new plan
+                    for idx, seg in enumerate(segments):
+                        if idx < len(ranges):
+                            seg.byte_range = ranges[idx]
+                    self.segment_repo.save_all(segments)
 
             # 3. Transition to DOWNLOADING
             self.download.status = DownloadStatus.DOWNLOADING
@@ -182,6 +212,7 @@ class DownloadOrchestrator:
                     pause_event=self.pause_event,
                     progress_callback=self._progress_aggregator.record_chunk,
                     speed_limiter=self.speed_limiter,
+                    retry_policy=self.download.retry_policy,
                 )
                 for seg in segments
                 if not seg.is_complete
