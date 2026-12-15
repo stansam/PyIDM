@@ -140,6 +140,10 @@ class SettingsDialog(QDialog):
             unregister_all_browsers,
         )
 
+        self.ext_ids_edit = QLineEdit()
+        self.ext_ids_edit.setPlaceholderText("Optional extra Chromium extension ID(s), comma-separated")
+        br_form.addRow("Extra Extension IDs:", self.ext_ids_edit)
+
         reg_layout = QHBoxLayout()
         reg_btn = QPushButton("Register All Browsers")
         reg_btn.clicked.connect(lambda: self._on_register_browsers(register_all_browsers))
@@ -182,7 +186,8 @@ class SettingsDialog(QDialog):
         )
 
     def _refresh_browser_status(
-        self, get_status_fn: Callable[[], dict[str, bool]] | None = None
+        self,
+        get_status_fn: Callable[[], dict[str, bool]] | None = None,
     ) -> None:
         if get_status_fn is None:
             from app.infrastructure.browser.registration import get_browser_status
@@ -192,11 +197,21 @@ class SettingsDialog(QDialog):
         active = [b.capitalize() for b, registered in status.items() if registered]
         if active:
             self.status_label.setText(f"Connected: {', '.join(active)}")
+            self.status_label.setToolTip("")
         else:
             self.status_label.setText("No browsers registered")
+            from app.infrastructure.browser.registration import get_registration_diagnostics
 
-    def _on_register_browsers(self, register_fn: Callable[[], dict[str, bool]]) -> None:
-        register_fn()
+            diag = get_registration_diagnostics()
+            issues = [f"{b}: {'; '.join(d.issues)}" for b, d in diag.items() if d.issues]
+            self.status_label.setToolTip("\n".join(issues))
+
+    def _on_register_browsers(self, register_fn: Callable[..., dict[str, bool]]) -> None:
+        raw_ids = [part.strip() for part in self.ext_ids_edit.text().split(",") if part.strip()]
+        if raw_ids:
+            register_fn(extension_ids=raw_ids)
+        else:
+            register_fn()
         self._refresh_browser_status()
 
     def _on_unregister_browsers(self, unregister_fn: Callable[[], dict[str, bool]]) -> None:

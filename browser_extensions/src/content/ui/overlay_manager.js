@@ -14,7 +14,7 @@
   const POINTER_MOVE_THROTTLE_MS = 60;
 
   class OverlayManager {
-    constructor({ coordinator, desktopClient, document: doc, window: win, OverlayClass, requestTimeoutMs = 8000 } = {}) {
+    constructor({ coordinator, desktopClient, document: doc, window: win, OverlayClass, requestTimeoutMs = 68000 } = {}) {
       this.coordinator = coordinator;
       this.desktop = desktopClient;
       this.doc = doc;
@@ -70,7 +70,7 @@
       if (overlay && !overlay.isDestroyed && overlay.video === player.element) return overlay;
       if (overlay) overlay.destroy();
 
-      overlay = new this.OverlayClass(player.element, (option) => this._send(option), {
+      overlay = new this.OverlayClass(player.element, (option, reportStage) => this._send(option, reportStage), {
         document: this.doc,
         window: this.win,
         requestTimeoutMs: this.requestTimeoutMs,
@@ -100,9 +100,16 @@
       return (inIframe && frame.tabUrl) || (this.win.location && this.win.location.href) || "";
     }
 
-    _send(option) {
-      if (!this.desktop) return Promise.resolve({ ok: false, offline: true, reason: "Desktop bridge unavailable." });
-      return this.desktop.sendDownload(option, this._pageUrl());
+    _send(option, reportStage) {
+      if (!this.desktop) {
+        return Promise.resolve({
+          ok: false,
+          errorCode: "PYIDM_UNAVAILABLE",
+          offline: true,
+          reason: "Desktop bridge unavailable.",
+        });
+      }
+      return this.desktop.sendDownload(option, this._pageUrl(), reportStage);
     }
 
     _bindGlobalEvents() {

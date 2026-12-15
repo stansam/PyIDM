@@ -3,6 +3,7 @@
 from app.infrastructure.browser.native_host import NativeMessagingHost
 from app.infrastructure.browser.registration import (
     get_browser_status,
+    get_registration_diagnostics,
     register_all_browsers,
     unregister_all_browsers,
 )
@@ -15,5 +16,6 @@ __all__ = [
     "register_all_browsers",
     "unregister_all_browsers",
     "get_browser_status",
+    "get_registration_diagnostics",
 ]
 

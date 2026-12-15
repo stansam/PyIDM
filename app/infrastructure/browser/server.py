@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Security
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
+from PySide6.QtCore import Qt
 
 from app.application.container import Container
 from app.domain.downloads.entities.download import Download
@@ -103,7 +104,8 @@ def create_browser_api_app(container: Container) -> FastAPI:
         }
 
         if container.settings.show_browser_download_dialog:
-            # S14: Synchronous wait for dialog result using asyncio.Event
+            # S14: Synchronous wait for dialog result using thread-safe loop wakeup
+            loop = asyncio.get_running_loop()
             result_event = asyncio.Event()
             result_container: dict[str, object] = {
                 "status": None,
@@ -111,23 +113,35 @@ def create_browser_api_app(container: Container) -> FastAPI:
                 "final_url": None,
                 "final_filename": None,
                 "final_dir": None,
-                "final_connections": None
+                "final_connections": None,
             }
 
-            def on_dialog_result(status: str, download_id: str = "", final_url: str = "", final_filename: str = "", final_dir: str = "", final_connections: int = 0) -> None:
-                result_container.update({
-                    "status": status,
-                    "download_id": download_id,
-                    "final_url": final_url,
-                    "final_filename": final_filename,
-                    "final_dir": final_dir,
-                    "final_connections": final_connections,
-                })
-                result_event.set()
+            def on_dialog_result(
+                status: str,
+                download_id: str = "",
+                final_url: str = "",
+                final_filename: str = "",
+                final_dir: str = "",
+                final_connections: int = 0,
+            ) -> None:
+                result_container.update(
+                    {
+                        "status": status,
+                        "download_id": download_id,
+                        "final_url": final_url,
+                        "final_filename": final_filename,
+                        "final_dir": final_dir,
+                        "final_connections": final_connections,
+                    }
+                )
+                loop.call_soon_threadsafe(result_event.set)
 
-            # Connect one-shot handler
-            handler_id = container.signal_emitter.browser_download_confirmed.connect(on_dialog_result)
-            
+            # Connect one-shot handler with DirectConnection so thread-safe loop wakeup runs immediately
+            handler_id = container.signal_emitter.browser_download_confirmed.connect(
+                on_dialog_result,
+                Qt.ConnectionType.DirectConnection,
+            )
+
             # Emit extended signal with metadata
             container.signal_emitter.browser_download_requested.emit(
                 payload.url,
@@ -141,17 +155,21 @@ def create_browser_api_app(container: Container) -> FastAPI:
             try:
                 # Wait for dialog with timeout
                 await asyncio.wait_for(result_event.wait(), timeout=60.0)
-            except asyncio.TimeoutError:
-                container.signal_emitter.browser_download_confirmed.disconnect(handler_id)
-                raise HTTPException(status_code=408, detail="Dialog timeout")
+            except TimeoutError as err:
+                raise HTTPException(status_code=408, detail="Dialog timeout") from err
             finally:
                 container.signal_emitter.browser_download_confirmed.disconnect(handler_id)
 
             if result_container["status"] == "accepted":
                 download_id_val = result_container["download_id"]
-                return {"status": "prompted", "url": payload.url, "download_id": str(download_id_val) if download_id_val else ""}
-            else:
-                return {"status": "cancelled", "url": payload.url}
+                final_filename_val = result_container["final_filename"]
+                return {
+                    "status": "prompted",
+                    "url": payload.url,
+                    "download_id": str(download_id_val) if download_id_val else "",
+                    "filename": str(final_filename_val) if final_filename_val else (payload.filename or ""),
+                }
+            return {"status": "cancelled", "url": payload.url}
 
         custom_h = HttpHeaders(payload.headers) if payload.headers else HttpHeaders()
         if payload.page_url and not custom_h.get("referer"):
@@ -176,7 +194,7 @@ def create_browser_api_app(container: Container) -> FastAPI:
         container.signal_emitter.download_added.emit(str(download.id))
         container.download_manager.start_download(download.id)
 
-        return {"status": "enqueued", "download_id": str(download.id)}
+        return {"status": "enqueued", "download_id": str(download.id), "filename": filename}
 
     return app
 

@@ -1556,7 +1556,7 @@
 
 /* ===== content/core/messaging.js ===== */
 /**
- * PyIDM content ↔ background messaging.
+ * PyIDM content <-> background messaging.
  *  - RuntimeChannel: promise-based sendMessage with timeout + lastError / invalidated-context handling.
  *  - DesktopClient: turns a MediaOption into a START_DOWNLOAD payload and interprets the reply.
  */
@@ -1565,7 +1565,37 @@
 
   const PyIDM = root.PyIDM || (root.PyIDM = {});
 
-  const DEFAULT_TIMEOUT_MS = 8000;
+  const DEFAULT_TIMEOUT_MS = 68000;
+
+  const ERROR_CODES = Object.freeze({
+    HOST_NOT_REGISTERED: "HOST_NOT_REGISTERED",
+    HOST_FORBIDDEN: "HOST_FORBIDDEN",
+    HOST_LAUNCH_FAILED: "HOST_LAUNCH_FAILED",
+    CONNECTION_LOST: "CONNECTION_LOST",
+    INVALID_RESPONSE: "INVALID_RESPONSE",
+    PYIDM_UNAVAILABLE: "PYIDM_UNAVAILABLE",
+    REQUEST_REJECTED: "REQUEST_REJECTED",
+    REQUEST_CANCELLED: "REQUEST_CANCELLED",
+  });
+
+  const UNAVAILABLE_CODES = new Set([ERROR_CODES.PYIDM_UNAVAILABLE]);
+
+  function classifyErrorCode(explicitCode, reason = "") {
+    if (typeof explicitCode === "string" && Object.values(ERROR_CODES).includes(explicitCode)) {
+      return explicitCode;
+    }
+    const text = String(reason || "");
+    if (/not found|not registered|host is not registered/i.test(text)) return ERROR_CODES.HOST_NOT_REGISTERED;
+    if (/forbidden|not authorized|access.*denied/i.test(text)) return ERROR_CODES.HOST_FORBIDDEN;
+    if (/launcher|failed to start|exited/i.test(text)) return ERROR_CODES.HOST_LAUNCH_FAILED;
+    if (/connection.*lost|disconnected/i.test(text)) return ERROR_CODES.CONNECTION_LOST;
+    if (/invalid response|malformed|unexpected response/i.test(text)) return ERROR_CODES.INVALID_RESPONSE;
+    if (/cancelled|rejected|invalid url/i.test(text)) return ERROR_CODES.REQUEST_REJECTED;
+    if (/not running|offline|unavailable|timed out|context invalidated/i.test(text)) {
+      return ERROR_CODES.PYIDM_UNAVAILABLE;
+    }
+    return ERROR_CODES.REQUEST_REJECTED;
+  }
 
   class RuntimeChannel {
     constructor(runtime) {
@@ -1575,6 +1605,10 @@
 
     get available() {
       return Boolean(this.runtime && typeof this.runtime.sendMessage === "function");
+    }
+
+    get supportsPort() {
+      return Boolean(this.runtime && typeof this.runtime.connect === "function");
     }
 
     /** @returns {Promise<{ok:boolean, response?:any, error?:string, invalidated?:boolean}>} */
@@ -1610,7 +1644,62 @@
       });
     }
 
-    /** Subscribe to background → content pushes. Returns an unsubscribe function. */
+    /**
+     * Send a download request over a persistent extension port so the background can stream
+     * stage updates ("sending") before the final desktop response arrives.
+     */
+    sendWithStages(portName, message, { timeoutMs = DEFAULT_TIMEOUT_MS, onStage } = {}) {
+      if (!this.supportsPort) {
+        return this.send(message, timeoutMs);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        let port = null;
+        const finish = (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (port && typeof port.disconnect === "function") {
+            try {
+              port.disconnect();
+            } catch (_err) {
+              // ignore
+            }
+          }
+          resolve(value);
+        };
+        const timer = setTimeout(() => finish({ ok: false, error: "timeout" }), timeoutMs);
+        try {
+          port = this.runtime.connect({ name: portName });
+          port.onMessage.addListener((msg) => {
+            if (!msg || typeof msg !== "object") return;
+            if (msg.type === "STAGE" && typeof onStage === "function") {
+              onStage(msg.stage);
+              return;
+            }
+            if (msg.type === "RESULT") {
+              finish({ ok: true, response: msg.response });
+            }
+          });
+          port.onDisconnect.addListener(() => {
+            const lastErr = this.runtime && this.runtime.lastError;
+            finish({
+              ok: false,
+              error: (lastErr && lastErr.message) || "Extension background worker disconnected.",
+            });
+          });
+          port.postMessage(message);
+        } catch (err) {
+          finish({
+            ok: false,
+            error: (err && err.message) || "Extension context invalidated. Reload the page.",
+            invalidated: true,
+          });
+        }
+      });
+    }
+
+    /** Subscribe to background -> content pushes. Returns an unsubscribe function. */
     onMessage(handler) {
       if (!this.runtime || !this.runtime.onMessage || typeof this.runtime.onMessage.addListener !== "function") {
         return () => {};
@@ -1650,8 +1739,6 @@
     }
   }
 
-  const OFFLINE_RE = /not running|disconnected|offline|unavailable|timed out|context invalidated/i;
-
   class DesktopClient {
     constructor(channel, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
       this.channel = channel;
@@ -1662,12 +1749,10 @@
       // Legacy media_type kept for the existing desktop API (AUDIO_ONLY for progressive audio files).
       const legacyType =
         option.mediaType === "PROGRESSIVE" && option.resourceType === "audio" ? "AUDIO_ONLY" : option.mediaType;
-      
-      // S15: Capture cookies and referrer
-      // Note: document.cookie only returns non-HttpOnly cookies
+
       const cookies = typeof document !== "undefined" ? document.cookie : "";
       const referrer = typeof document !== "undefined" ? document.referrer : "";
-      
+
       return {
         url: option.url,
         title: option.title,
@@ -1686,37 +1771,85 @@
         companion_audio_url: option.companionAudioUrl || null,
         variant: option.variant || null,
         page_url: pageUrl || "",
-        cookies: cookies,
-        referrer: referrer,
+        cookies,
+        referrer,
       };
     }
 
-    /** @returns {Promise<{ok:boolean, offline?:boolean, reason?:string}>} */
-    async sendDownload(option, pageUrl) {
-      const result = await this.channel.send(
-        { action: "START_DOWNLOAD", payload: DesktopClient.buildPayload(option, pageUrl) },
-        this.timeoutMs
-      );
+    /** @returns {Promise<{ok:boolean, status?:string, errorCode?:string, offline?:boolean, reason?:string}>} */
+    async sendDownload(option, pageUrl, onStage) {
+      const message = { action: "START_DOWNLOAD", payload: DesktopClient.buildPayload(option, pageUrl) };
+      const result = this.channel.supportsPort
+        ? await this.channel.sendWithStages("pyidm-download", message, { timeoutMs: this.timeoutMs, onStage })
+        : await (() => {
+            if (typeof onStage === "function") onStage("sending");
+            return this.channel.send(message, this.timeoutMs);
+          })();
+
       if (!result.ok) {
         const reason =
           result.error === "timeout" ? "Request timed out — PyIDM desktop app did not respond." : result.error;
-        return { ok: false, offline: true, reason };
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.PYIDM_UNAVAILABLE,
+          offline: true,
+          reason,
+        };
       }
+
       const response = result.response;
       if (!response || typeof response !== "object") {
-        return { ok: false, offline: true, reason: "Empty response from PyIDM background worker." };
+        return {
+          ok: false,
+          errorCode: ERROR_CODES.INVALID_RESPONSE,
+          offline: false,
+          reason: "Empty or invalid response from PyIDM background worker.",
+        };
       }
-      if (response.type === "DOWNLOAD_ACCEPTED" || response.status === "prompted" || response.status === "enqueued") {
-        return { ok: true };
+
+      if (response.type === "DOWNLOAD_ACCEPTED") {
+        const status = typeof response.status === "string" ? response.status.toLowerCase() : "enqueued";
+        return {
+          ok: true,
+          status,
+          downloadId: response.download_id || "",
+          filename: response.filename || "",
+        };
       }
-      const reason = typeof response.reason === "string" ? response.reason : "Download rejected by PyIDM.";
-      return { ok: false, offline: OFFLINE_RE.test(reason), reason };
+
+      if (response.type === "DOWNLOAD_REJECTED") {
+        const reason =
+          typeof response.reason === "string" && response.reason
+            ? response.reason
+            : "Download rejected by PyIDM.";
+        const errorCode = classifyErrorCode(response.error_code, reason);
+        return {
+          ok: false,
+          errorCode,
+          offline: UNAVAILABLE_CODES.has(errorCode),
+          reason,
+        };
+      }
+
+      const errReason =
+        (typeof response.error === "string" && response.error) ||
+        (typeof response.reason === "string" && response.reason) ||
+        "Received an invalid response from PyIDM.";
+      return {
+        ok: false,
+        errorCode: ERROR_CODES.INVALID_RESPONSE,
+        offline: false,
+        reason: errReason,
+      };
     }
   }
 
+  PyIDM.ERROR_CODES = ERROR_CODES;
   PyIDM.RuntimeChannel = RuntimeChannel;
   PyIDM.DesktopClient = DesktopClient;
-  if (typeof module !== "undefined" && module.exports) module.exports = { RuntimeChannel, DesktopClient };
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { ERROR_CODES, RuntimeChannel, DesktopClient, classifyErrorCode };
+  }
 })(typeof globalThis !== "undefined" ? globalThis : window);
 
 
@@ -3846,12 +3979,13 @@
   const U = PyIDM.utils;
   const M = PyIDM.mediaUtils;
 
-  const PILL_STATES = Object.freeze({ 
-    IDLE: "idle", 
-    SENDING: "sending", 
-    PROMPTED: "prompted", // S3A: New state for awaiting desktop confirmation
-    ACCEPTED: "accepted", 
-    FAILED: "failed" 
+  const PILL_STATES = Object.freeze({
+    IDLE: "idle",
+    CONNECTING: "connecting",
+    SENDING: "sending",
+    PROMPTED: "prompted",
+    ACCEPTED: "accepted",
+    FAILED: "failed",
   });
   const DISCOVERY = Object.freeze({ 
     WAITING: "waiting", 
@@ -3916,7 +4050,9 @@
     .pyidm-pill:focus-visible { box-shadow: 0 0 0 2px #93c5fd; }
     .pyidm-pill.waiting { background: linear-gradient(135deg, #334155, #1e293b); color: #cbd5e1; opacity: 0.92; }
     .pyidm-pill.unsupported { background: linear-gradient(135deg, #3f3f46, #27272a); color: #a1a1aa; }
+    .pyidm-pill.connecting { background: linear-gradient(135deg, #334155, #1d4ed8); cursor: progress; }
     .pyidm-pill.sending { background: linear-gradient(135deg, #1d4ed8, #1e40af); cursor: progress; }
+    .pyidm-pill.prompted { background: linear-gradient(135deg, #0284c7, #0369a1); }
     .pyidm-pill.accepted { background: linear-gradient(135deg, #059669, #047857); }
     .pyidm-pill.failed { background: linear-gradient(135deg, #dc2626, #991b1b); }
     .pyidm-pill.offline { background: linear-gradient(135deg, #b45309, #78350f); }
@@ -3986,7 +4122,7 @@
       this.isAudioElement = Boolean(mediaElement && mediaElement.tagName === "AUDIO");
       this.defaultLabel = this.isAudioElement ? "Download this audio" : "Download this video";
       this.unsupportedLabel = this.isAudioElement ? "Can't download this audio" : "Can't download this video";
-      this.requestTimeoutMs = typeof options.requestTimeoutMs === "number" ? options.requestTimeoutMs : 8000;
+      this.requestTimeoutMs = typeof options.requestTimeoutMs === "number" ? options.requestTimeoutMs : 68000;
       this.hoverHideDelayMs = typeof options.hoverHideDelayMs === "number" ? options.hoverHideDelayMs : 2500;
       this.onBeforeToggle = typeof options.onBeforeToggle === "function" ? options.onBeforeToggle : null;
 
@@ -4201,6 +4337,11 @@
         return;
       }
 
+      // Clear any placeholder status rows before rendering real option rows.
+      for (const child of Array.from(this.optionsContainer.childNodes)) {
+        if (!child.dataset || !child.dataset.optionId) child.remove();
+      }
+
       const fragment = this.doc.createDocumentFragment();
       for (const opt of this.options) {
         let row = existingRows.get(opt.id);
@@ -4321,7 +4462,68 @@
       this._scheduleHoverHide();
     }
 
-    setState(newState, detailMessage = "", { offline = false } = {}) {
+    _failureLabelAndFallback(errorCode, isOffline) {
+      switch (errorCode) {
+        case "HOST_NOT_REGISTERED":
+          return {
+            label: "Host not registered ✕",
+            fallbackReason: "PyIDM native host is not registered. Run register_host.py or register in Settings.",
+            useOfflineStyle: true,
+          };
+        case "HOST_FORBIDDEN":
+          return {
+            label: "Host access denied ✕",
+            fallbackReason: "Extension ID is not authorized in the native host manifest.",
+            useOfflineStyle: true,
+          };
+        case "HOST_LAUNCH_FAILED":
+          return {
+            label: "Host launcher failed ✕",
+            fallbackReason: "PyIDM native host launcher failed to start.",
+            useOfflineStyle: true,
+          };
+        case "CONNECTION_LOST":
+          return {
+            label: "Connection lost ✕",
+            fallbackReason: "Connection to PyIDM native host was lost.",
+            useOfflineStyle: true,
+          };
+        case "INVALID_RESPONSE":
+          return {
+            label: "Invalid response ✕",
+            fallbackReason: "Received an invalid response from PyIDM.",
+            useOfflineStyle: false,
+          };
+        case "PYIDM_UNAVAILABLE":
+          return {
+            label: "PyIDM unavailable ✕",
+            fallbackReason: "PyIDM desktop app is unavailable.",
+            useOfflineStyle: true,
+          };
+        case "REQUEST_CANCELLED":
+        case "REQUEST_REJECTED":
+          return {
+            label: "Request rejected ✕",
+            fallbackReason: "PyIDM rejected the download request.",
+            useOfflineStyle: false,
+          };
+        default:
+          if (isOffline) {
+            return {
+              label: "PyIDM unavailable ✕",
+              fallbackReason: "PyIDM desktop app is unavailable.",
+              useOfflineStyle: true,
+            };
+          }
+          return {
+            label: "Request rejected ✕",
+            fallbackReason: "PyIDM rejected the download request.",
+            useOfflineStyle: false,
+          };
+      }
+    }
+
+    setState(newState, detailMessage = "", { offline = false, errorCode = "" } = {}) {
       if (this.isDestroyed) return;
       if (this._stateTimer) {
         clearTimeout(this._stateTimer);
@@ -4329,7 +4531,7 @@
       }
       this._state = newState;
       this._offline = newState === PILL_STATES.FAILED && Boolean(offline);
-      this.pillBtn.classList.remove("sending", "prompted", "accepted", "failed", "offline", "waiting", "unsupported");
+      this.pillBtn.classList.remove("connecting", "sending", "prompted", "accepted", "failed", "offline", "waiting", "unsupported");
       this.bannerEl.classList.remove("offline");
 
       const backToIdle = (ms) => {
@@ -4339,9 +4541,13 @@
         }, ms);
       };
 
-      if (newState === PILL_STATES.SENDING) {
+      if (newState === PILL_STATES.CONNECTING) {
+        this.pillBtn.classList.add("connecting");
+        this.labelEl.textContent = "Connecting…";
+        this._hideBanner();
+      } else if (newState === PILL_STATES.SENDING) {
         this.pillBtn.classList.add("sending");
-        this.labelEl.textContent = "Sending to PyIDM…";
+        this.labelEl.textContent = "Sending request…";
         this._hideBanner();
       } else if (newState === PILL_STATES.PROMPTED) {
         this.pillBtn.classList.add("prompted");
@@ -4350,14 +4556,15 @@
         backToIdle(15000);
       } else if (newState === PILL_STATES.ACCEPTED) {
         this.pillBtn.classList.add("accepted");
-        this.labelEl.textContent = "Sent to PyIDM ✓";
+        this.labelEl.textContent = "Request accepted ✓";
         this._hideBanner();
         backToIdle(2500);
       } else if (newState === PILL_STATES.FAILED) {
-        this.pillBtn.classList.add(this._offline ? "offline" : "failed");
-        this.labelEl.textContent = this._offline ? "PyIDM offline ✕" : "Download failed ✕";
-        this._showBanner(detailMessage || (this._offline ? "PyIDM desktop app is not running." : "PyIDM rejected the download request."), this._offline);
-        backToIdle(4500);
+        const failureMeta = this._failureLabelAndFallback(errorCode, this._offline);
+        this.pillBtn.classList.add(failureMeta.useOfflineStyle ? "offline" : "failed");
+        this.labelEl.textContent = failureMeta.label;
+        this._showBanner(detailMessage || failureMeta.fallbackReason, failureMeta.useOfflineStyle);
+        backToIdle(5500);
       } else {
         this._hideBanner();
       }
@@ -4393,7 +4600,7 @@
     async dispatchOption(option) {
       if (this.isDestroyed || !option) return;
       if (!DOWNLOADABLE_STREAM_TYPES.has(option.mediaType) || !U.isHttpUrl(option.url)) {
-        this.setState(PILL_STATES.FAILED, "Unsupported media type.");
+        this.setState(PILL_STATES.FAILED, "Unsupported media type.", { errorCode: "REQUEST_REJECTED" });
         return;
       }
       if (this._inFlight.has(option.id)) return;
@@ -4401,17 +4608,31 @@
       const reqSeq = ++this._requestSeq;
       this._inFlight.add(option.id);
       this._setRowPending(option.id, true);
-      this.setState(PILL_STATES.SENDING);
+      this.setState(PILL_STATES.CONNECTING);
+
+      const reportStage = (stage) => {
+        if (this.isDestroyed || reqSeq !== this._requestSeq) return;
+        if (stage === "sending" && this._state === PILL_STATES.CONNECTING) {
+          this.setState(PILL_STATES.SENDING);
+        }
+      };
 
       let timeoutId = null;
       try {
         const sendPromise = Promise.resolve(
-          this.onSelect ? this.onSelect(option) : { ok: false, offline: true, reason: "No handler configured" }
+          this.onSelect
+            ? this.onSelect(option, reportStage)
+            : { ok: false, errorCode: "PYIDM_UNAVAILABLE", offline: true, reason: "No handler configured" }
         );
-        // S3A: Aligned timeout budget.
         const timeoutPromise = new Promise((resolve) => {
           timeoutId = setTimeout(
-            () => resolve({ ok: false, offline: true, reason: "Request timed out — PyIDM desktop app did not respond." }),
+            () =>
+              resolve({
+                ok: false,
+                errorCode: "PYIDM_UNAVAILABLE",
+                offline: true,
+                reason: "Request timed out — PyIDM desktop app did not respond.",
+              }),
             this.requestTimeoutMs
           );
         });
@@ -4420,21 +4641,28 @@
         if (this.isDestroyed || reqSeq !== this._requestSeq) return;
 
         if (result && result.ok === true) {
-          // S3A: Handle prompted state.
-          if (result.status === "prompted") {
-             this.setState(PILL_STATES.PROMPTED);
+          if (result.status === "awaiting_confirmation") {
+            this.setState(PILL_STATES.PROMPTED);
           } else {
-             this.setState(PILL_STATES.ACCEPTED);
+            this.setState(PILL_STATES.ACCEPTED);
           }
           return;
         }
         const reason = U.sanitizeText(result && result.reason ? result.reason : "", 220);
-        const offline = Boolean((result && result.offline) || /not running|disconnected|timed out|offline|context invalidated|unavailable/i.test(reason));
-        this.setState(PILL_STATES.FAILED, reason, { offline });
+        const errorCode = result && typeof result.errorCode === "string" ? result.errorCode : "";
+        const offline = Boolean(
+          (result && result.offline) ||
+            (!errorCode && /not running|offline|timed out|context invalidated|unavailable/i.test(reason))
+        );
+        this.setState(PILL_STATES.FAILED, reason, { offline, errorCode });
       } catch (err) {
         clearTimeout(timeoutId);
         if (this.isDestroyed || reqSeq !== this._requestSeq) return;
-        this.setState(PILL_STATES.FAILED, U.sanitizeText((err && err.message) || "Failed to communicate with extension.", 220), { offline: true });
+        this.setState(
+          PILL_STATES.FAILED,
+          U.sanitizeText((err && err.message) || "Failed to communicate with extension.", 220),
+          { offline: true, errorCode: "PYIDM_UNAVAILABLE" }
+        );
       } finally {
         this._inFlight.delete(option.id);
         this._setRowPending(option.id, false);
@@ -4558,7 +4786,7 @@
   const POINTER_MOVE_THROTTLE_MS = 60;
 
   class OverlayManager {
-    constructor({ coordinator, desktopClient, document: doc, window: win, OverlayClass, requestTimeoutMs = 8000 } = {}) {
+    constructor({ coordinator, desktopClient, document: doc, window: win, OverlayClass, requestTimeoutMs = 68000 } = {}) {
       this.coordinator = coordinator;
       this.desktop = desktopClient;
       this.doc = doc;
@@ -4614,7 +4842,7 @@
       if (overlay && !overlay.isDestroyed && overlay.video === player.element) return overlay;
       if (overlay) overlay.destroy();
 
-      overlay = new this.OverlayClass(player.element, (option) => this._send(option), {
+      overlay = new this.OverlayClass(player.element, (option, reportStage) => this._send(option, reportStage), {
         document: this.doc,
         window: this.win,
         requestTimeoutMs: this.requestTimeoutMs,
@@ -4644,9 +4872,16 @@
       return (inIframe && frame.tabUrl) || (this.win.location && this.win.location.href) || "";
     }
 
-    _send(option) {
-      if (!this.desktop) return Promise.resolve({ ok: false, offline: true, reason: "Desktop bridge unavailable." });
-      return this.desktop.sendDownload(option, this._pageUrl());
+    _send(option, reportStage) {
+      if (!this.desktop) {
+        return Promise.resolve({
+          ok: false,
+          errorCode: "PYIDM_UNAVAILABLE",
+          offline: true,
+          reason: "Desktop bridge unavailable.",
+        });
+      }
+      return this.desktop.sendDownload(option, this._pageUrl(), reportStage);
     }
 
     _bindGlobalEvents() {

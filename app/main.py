@@ -15,6 +15,11 @@ from app.presentation.windows.main_window import MainWindow
 
 def main() -> int:
     """Initialize application, run crash recovery, apply theme, and start Qt loop."""
+    if "--native-host" in sys.argv[1:]:
+        from app.infrastructure.browser.host_cli import main as native_host_main
+
+        return native_host_main()
+
     app = QApplication(sys.argv)
     app.setApplicationName("PyIDM")
     app.setOrganizationName("PyIDM")

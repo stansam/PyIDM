@@ -212,127 +212,223 @@ function initStreamSniffer(onObservation) {
  *
  * Responsibilities (boundary only — discovery logic lives in the content scripts):
  *  - Frame-scoped delivery of sniffer observations (QUERY_FRAME_MEDIA / MEDIA_OBSERVED with {frameId}).
- *  - Frame identity (FRAME_HELLO) and child → parent candidate relay (RELAY_TO_PARENT → FRAME_RELAY).
+ *  - Frame identity (FRAME_HELLO) and child -> parent candidate relay (RELAY_TO_PARENT -> FRAME_RELAY).
  *  - Manifest text fetching for the content-side ManifestExtractor (FETCH_MANIFEST).
- *  - Desktop delivery: local HTTP loopback API first, Native Messaging host as fallback.
+ *  - Desktop delivery over Native Messaging (com.pyidm.native.host) with structured error reporting.
  *
  * Bundled after sniffer.js by build.py (initStreamSniffer / getFrameMedia come from there).
  */
 
 const NATIVE_HOST_NAME = "com.pyidm.native.host";
-const FALLBACK_API_URL = "http://127.0.0.1:8743/api/v1/downloads";
-// S20: Per-installation secret derived from extension ID + machine ID
-const FALLBACK_API_KEY = (() => {
-  try {
-    const extId = chrome.runtime.id || "unknown";
-    const machineId = localStorage.getItem("pyidm:machineId") || crypto.randomUUID();
-    localStorage.setItem("pyidm:machineId", machineId);
-    let hash = 0;
-    const str = extId + machineId;
-    for (let i = 0; i < str.length; i++) {
-      hash = ((hash << 5) - hash) + str.charCodeAt(i);
-      hash |= 0;
-    }
-    return "pyidm-" + Math.abs(hash).toString(36) + "-" + machineId.slice(0, 8);
-  } catch (_err) {
-    return "pyidm-local-dev-secret-key-256";
-  }
-})();
-
-const HTTP_TIMEOUT_MS = 4000;
-const NATIVE_TIMEOUT_MS = 6000;
+const NATIVE_TIMEOUT_MS = 65000;
 const MANIFEST_FETCH_TIMEOUT_MS = 10000;
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 const MAX_RELAY_CANDIDATES = 40;
 
-// S18: Native messaging port with reconnection logic
+const ERROR_CODES = Object.freeze({
+  HOST_NOT_REGISTERED: "HOST_NOT_REGISTERED",
+  HOST_FORBIDDEN: "HOST_FORBIDDEN",
+  HOST_LAUNCH_FAILED: "HOST_LAUNCH_FAILED",
+  CONNECTION_LOST: "CONNECTION_LOST",
+  INVALID_RESPONSE: "INVALID_RESPONSE",
+  PYIDM_UNAVAILABLE: "PYIDM_UNAVAILABLE",
+  REQUEST_REJECTED: "REQUEST_REJECTED",
+  REQUEST_CANCELLED: "REQUEST_CANCELLED",
+});
+
+const PERMANENT_HOST_ERRORS = new Set([
+  ERROR_CODES.HOST_NOT_REGISTERED,
+  ERROR_CODES.HOST_FORBIDDEN,
+  ERROR_CODES.HOST_LAUNCH_FAILED,
+]);
+
+// Native messaging port state
 let nativePort = null;
-let nativePortConnecting = false;
-const pendingRequests = new Map(); // request_id -> { resolve, timer, attempts }
+const pendingRequests = new Map(); // request_id -> { resolve, timer }
 let requestCounter = 0;
-const MAX_NATIVE_RETRIES = 3;
-const NATIVE_RETRY_BASE_MS = 500;
+
+// ------------------------------------------------------------------ error classification
+
+function classifyNativeDisconnectError(rawMessage) {
+  const raw = typeof rawMessage === "string" ? rawMessage.trim() : "";
+  if (/not found|not registered|invalid native messaging/i.test(raw)) {
+    return {
+      errorCode: ERROR_CODES.HOST_NOT_REGISTERED,
+      reason: "PyIDM native messaging host is not registered or its manifest is invalid.",
+    };
+  }
+  if (/forbidden|access.*denied|not allowed/i.test(raw)) {
+    return {
+      errorCode: ERROR_CODES.HOST_FORBIDDEN,
+      reason: "This browser extension ID is not authorized in the PyIDM native host manifest.",
+    };
+  }
+  if (/exited|failed to start|cannot find the file|launcher|not a valid win32/i.test(raw)) {
+    return {
+      errorCode: ERROR_CODES.HOST_LAUNCH_FAILED,
+      reason: "PyIDM native host launcher failed to start.",
+    };
+  }
+  return {
+    errorCode: ERROR_CODES.CONNECTION_LOST,
+    reason: raw ? `Connection to PyIDM native host lost: ${raw}` : "Connection to PyIDM native host lost.",
+  };
+}
 
 // ------------------------------------------------------------------ native messaging
 
-function failAllPending(reason) {
+function failAllPending(errorCode, reason, rawDetail = "") {
   for (const [id, entry] of pendingRequests) {
     clearTimeout(entry.timer);
-    entry.resolve({ type: "DOWNLOAD_REJECTED", reason });
     pendingRequests.delete(id);
+    entry.resolve({
+      type: "DOWNLOAD_REJECTED",
+      request_id: id,
+      error_code: errorCode,
+      reason,
+      detail: rawDetail,
+    });
   }
 }
 
 function connectNativePort() {
-  if (nativePort) return nativePort;
-  if (nativePortConnecting) return null; // Connection in progress
-  nativePortConnecting = true;
-  try {
-    nativePort = chrome.runtime.connectNative(NATIVE_HOST_NAME);
-    nativePort.onMessage.addListener(handleNativeMessage);
-    nativePort.onDisconnect.addListener(() => {
-      nativePortConnecting = false;
-      const err = chrome.runtime.lastError;
-      nativePort = null;
-      failAllPending(err && err.message ? `Native host disconnected: ${err.message}` : "Native host disconnected");
-    });
-  } catch (_err) {
-    nativePortConnecting = false;
-    nativePort = null;
+  if (nativePort) return { port: nativePort, error: null };
+  if (typeof chrome === "undefined" || !chrome.runtime || typeof chrome.runtime.connectNative !== "function") {
+    return {
+      port: null,
+      error: {
+        errorCode: ERROR_CODES.PYIDM_UNAVAILABLE,
+        reason: "Native messaging API is unavailable in this browser context.",
+      },
+    };
   }
-  return nativePort;
+
+  try {
+    const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+    if (!port) {
+      return {
+        port: null,
+        error: {
+          errorCode: ERROR_CODES.PYIDM_UNAVAILABLE,
+          reason: "Failed to open native messaging port.",
+        },
+      };
+    }
+    nativePort = port;
+    port.onMessage.addListener(handleNativeMessage);
+    port.onDisconnect.addListener(() => {
+      const lastErr = chrome.runtime && chrome.runtime.lastError;
+      const rawMsg = lastErr && lastErr.message ? String(lastErr.message) : "";
+      if (nativePort === port) nativePort = null;
+      const classified = classifyNativeDisconnectError(rawMsg);
+      failAllPending(classified.errorCode, classified.reason, rawMsg);
+    });
+    return { port, error: null };
+  } catch (err) {
+    nativePort = null;
+    const rawMsg = err && err.message ? String(err.message) : "";
+    const classified = classifyNativeDisconnectError(rawMsg);
+    return {
+      port: null,
+      error: {
+        errorCode: classified.errorCode,
+        reason: classified.reason,
+      },
+    };
+  }
 }
 
 function handleNativeMessage(response) {
-  const reqId = response && response.request_id;
+  if (!response || typeof response !== "object") return;
+  const reqId = response.request_id;
   const entry = reqId && pendingRequests.get(reqId);
   if (!entry) return;
+
   pendingRequests.delete(reqId);
   clearTimeout(entry.timer);
-  entry.resolve(response);
+
+  const msgType = typeof response.type === "string" ? response.type : "";
+  if (msgType === "DOWNLOAD_ACCEPTED" || msgType === "STATUS_RESPONSE") {
+    entry.resolve(response);
+    return;
+  }
+  if (msgType === "DOWNLOAD_REJECTED") {
+    entry.resolve({
+      type: "DOWNLOAD_REJECTED",
+      request_id: reqId,
+      error_code: typeof response.error_code === "string" ? response.error_code : ERROR_CODES.REQUEST_REJECTED,
+      reason: typeof response.reason === "string" && response.reason ? response.reason : "PyIDM rejected the download request.",
+    });
+    return;
+  }
+  if (msgType === "ERROR") {
+    entry.resolve({
+      type: "DOWNLOAD_REJECTED",
+      request_id: reqId,
+      error_code: typeof response.error_code === "string" ? response.error_code : ERROR_CODES.INVALID_RESPONSE,
+      reason: typeof response.error === "string" && response.error ? response.error : "PyIDM native host returned an error.",
+    });
+    return;
+  }
+
+  entry.resolve({
+    type: "DOWNLOAD_REJECTED",
+    request_id: reqId,
+    error_code: ERROR_CODES.INVALID_RESPONSE,
+    reason: "Received an invalid response from PyIDM native host.",
+  });
 }
 
-// S18: Send via native with exponential backoff retry
-function sendViaNative(message, attempt = 0) {
+function sendViaNative(message, { onStage, allowReconnect = true } = {}) {
   return new Promise((resolve) => {
-    const port = connectNativePort();
+    const hadCachedPort = Boolean(nativePort);
+    const { port, error } = connectNativePort();
     if (!port) {
-      if (attempt < MAX_NATIVE_RETRIES) {
-        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
-        setTimeout(() => {
-          sendViaNative(message, attempt + 1).then(resolve);
-        }, delay);
-        return;
-      }
-      resolve({ type: "DOWNLOAD_REJECTED", reason: "PyIDM desktop app is not running" });
+      resolve({
+        type: "DOWNLOAD_REJECTED",
+        request_id: message.request_id,
+        error_code: (error && error.errorCode) || ERROR_CODES.PYIDM_UNAVAILABLE,
+        reason: (error && error.reason) || "PyIDM native host is unavailable.",
+      });
       return;
     }
+
     const timer = setTimeout(() => {
       pendingRequests.delete(message.request_id);
-      if (attempt < MAX_NATIVE_RETRIES) {
-        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
-        setTimeout(() => {
-          sendViaNative(message, attempt + 1).then(resolve);
-        }, delay);
-      } else {
-        resolve({ type: "DOWNLOAD_REJECTED", reason: "PyIDM desktop app did not respond (timed out)" });
-      }
+      resolve({
+        type: "DOWNLOAD_REJECTED",
+        request_id: message.request_id,
+        error_code: ERROR_CODES.PYIDM_UNAVAILABLE,
+        reason: "PyIDM desktop app did not respond (timed out).",
+      });
     }, NATIVE_TIMEOUT_MS);
-    pendingRequests.set(message.request_id, { resolve, timer, attempts: attempt });
+
+    pendingRequests.set(message.request_id, { resolve, timer });
+
     try {
       port.postMessage(message);
-    } catch (_err) {
+      if (typeof onStage === "function") onStage("sending");
+    } catch (err) {
       clearTimeout(timer);
       pendingRequests.delete(message.request_id);
-      nativePort = null;
-      if (attempt < MAX_NATIVE_RETRIES) {
-        const delay = NATIVE_RETRY_BASE_MS * Math.pow(2, attempt);
-        setTimeout(() => {
-          sendViaNative(message, attempt + 1).then(resolve);
-        }, delay);
-      } else {
-        resolve({ type: "DOWNLOAD_REJECTED", reason: "Native host disconnected" });
+      if (nativePort === port) nativePort = null;
+
+      const rawMsg = err && err.message ? String(err.message) : "";
+      const classified = classifyNativeDisconnectError(rawMsg);
+
+      // Reconnect once only if an existing idle port broke right as we posted to it.
+      if (hadCachedPort && allowReconnect && !PERMANENT_HOST_ERRORS.has(classified.errorCode)) {
+        sendViaNative(message, { onStage, allowReconnect: false }).then(resolve);
+        return;
       }
+
+      resolve({
+        type: "DOWNLOAD_REJECTED",
+        request_id: message.request_id,
+        error_code: classified.errorCode,
+        reason: classified.reason,
+        detail: rawMsg,
+      });
     }
   });
 }
@@ -355,44 +451,21 @@ function cleanFilename(name) {
   return cleaned || null;
 }
 
-async function postToLoopback(body) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
-  try {
-    const res = await fetch(FALLBACK_API_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-PyIDM-Key": FALLBACK_API_KEY },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    let data = {};
-    try {
-      data = await res.json();
-    } catch (_err) {
-      data = {};
-    }
-    return { type: "DOWNLOAD_ACCEPTED", ...(data && typeof data === "object" ? data : {}) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
- * Deliver a download to the desktop app. The filename produced by the content-side normalizer
- * (title + container, independent of the menu label) is forwarded unchanged.
+ * Deliver a download to the desktop app via Native Messaging.
  */
-async function sendToDesktop(type, payload) {
+async function sendToDesktop(type, payload, options = {}) {
   if (!payload || !isHttpUrl(payload.url)) {
-    return { type: "DOWNLOAD_REJECTED", reason: "Invalid download URL." };
+    return {
+      type: "DOWNLOAD_REJECTED",
+      error_code: ERROR_CODES.REQUEST_REJECTED,
+      reason: "Invalid download URL.",
+    };
   }
-  
-  // S15: Capture cookies and referrer from the page context
-  // Note: In MV3 service worker, we can't directly access page cookies.
-  // The content script should send them in the payload.
+
   const cookies = typeof payload.cookies === "string" ? payload.cookies : "";
   const referrer = typeof payload.referrer === "string" ? payload.referrer : "";
-  
+
   const message = {
     type,
     request_id: `req_${++requestCounter}`,
@@ -414,21 +487,11 @@ async function sendToDesktop(type, payload) {
     variant: payload.variant && typeof payload.variant === "object" ? payload.variant : null,
     page_url: typeof payload.page_url === "string" ? payload.page_url : "",
     headers: {},
-    cookies: cookies,
-    referrer: referrer,
+    cookies,
+    referrer,
   };
 
-  // S12: Try native messaging first, then loopback as fallback
-  try {
-    return await sendViaNative(message);
-  } catch (_err) {
-    // Native messaging failed → try loopback API
-    try {
-      return await postToLoopback(message);
-    } catch (_err2) {
-      return { type: "DOWNLOAD_REJECTED", reason: "Both native messaging and loopback API failed" };
-    }
-  }
+  return sendViaNative(message, options);
 }
 
 // ------------------------------------------------------------------ frames
@@ -484,7 +547,7 @@ function sanitizeRelay(candidates) {
 
 function looksLikeManifest(text) {
   if (typeof text !== "string") return false;
-  return /^﻿?#EXTM3U/.test(text.trimStart().slice(0, 64)) || /<MPD[\s>]/.test(text.slice(0, 4096));
+  return /^\uFEFF?#EXTM3U/.test(text.trimStart().slice(0, 64)) || /<MPD[\s>]/.test(text.slice(0, 4096));
 }
 
 async function fetchManifest(url, headers = {}) {
@@ -496,7 +559,7 @@ async function fetchManifest(url, headers = {}) {
       credentials: "include",
       signal: controller.signal,
       cache: "no-store",
-      headers: headers
+      headers,
     });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const declared = parseInt(res.headers.get("content-length") || "0", 10);
@@ -514,85 +577,175 @@ async function fetchManifest(url, headers = {}) {
 
 // ------------------------------------------------------------------ wiring
 
-initStreamSniffer((tabId, frameId, observation) => {
-  sendToFrame(tabId, frameId, { action: "MEDIA_OBSERVED", observation });
-});
-
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (!changeInfo.title && !changeInfo.url) return;
-  try {
-    const p = chrome.tabs.sendMessage(tabId, {
-      action: "TAB_CONTEXT_UPDATED",
-      tabTitle: (tab && tab.title) || "",
-      tabUrl: (tab && tab.url) || "",
+function initBackgroundListeners() {
+  if (typeof initStreamSniffer === "function") {
+    initStreamSniffer((tabId, frameId, observation) => {
+      sendToFrame(tabId, frameId, { action: "MEDIA_OBSERVED", observation });
     });
-    if (p && typeof p.catch === "function") p.catch(() => {});
-  } catch (_err) {
-    // no receivers
   }
-});
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "pyidm_download_link",
-    title: "Download with PyIDM",
-    contexts: ["link", "video", "audio"],
-  });
-});
+  if (typeof chrome === "undefined" || !chrome.runtime) return;
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  const targetUrl = info.linkUrl || info.srcUrl;
-  if (info.menuItemId === "pyidm_download_link" && isHttpUrl(targetUrl)) {
-    sendToDesktop("ENQUEUE_DOWNLOAD", { url: targetUrl, page_url: tab ? tab.url : "" });
-  }
-});
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || typeof message !== "object") return false;
-  const tabId = sender.tab ? sender.tab.id : -1;
-  const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
-
-  switch (message.action) {
-    case "START_DOWNLOAD":
-      sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", message.payload).then(sendResponse, () =>
-        sendResponse({ type: "DOWNLOAD_REJECTED", reason: "PyIDM background worker unavailable" })
-      );
-      return true;
-
-    case "QUERY_FRAME_MEDIA":
-      sendResponse({ frameId, observations: tabId >= 0 ? getFrameMedia(tabId, frameId) : [] });
-      return false;
-
-    case "FRAME_HELLO":
-      getParentFrameId(tabId, frameId).then((parentFrameId) =>
-        sendResponse({
-          frameId,
-          parentFrameId,
-          tabTitle: sender.tab && typeof sender.tab.title === "string" ? sender.tab.title : "",
-          tabUrl: sender.tab && typeof sender.tab.url === "string" ? sender.tab.url : "",
-        })
-      );
-      return true;
-
-    case "FETCH_MANIFEST":
-      fetchManifest(message.url, message.headers || {}).then(sendResponse);
-      return true;
-
-    case "RELAY_TO_PARENT":
-      if (tabId < 0 || frameId === 0) {
-        sendResponse({ ok: false });
-        return false;
+  if (chrome.tabs && chrome.tabs.onUpdated) {
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (!changeInfo.title && !changeInfo.url) return;
+      try {
+        const p = chrome.tabs.sendMessage(tabId, {
+          action: "TAB_CONTEXT_UPDATED",
+          tabTitle: (tab && tab.title) || "",
+          tabUrl: (tab && tab.url) || "",
+        });
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (_err) {
+        // no receivers
       }
-      getParentFrameId(tabId, frameId).then((parentFrameId) => {
-        if (parentFrameId >= 0) {
-          sendToFrame(tabId, parentFrameId, { action: "FRAME_RELAY", fromFrameId: frameId, candidates: sanitizeRelay(message.candidates) });
-        }
-        sendResponse({ ok: parentFrameId >= 0 });
-      });
-      return true;
-
-    default:
-      return false;
+    });
   }
-});
+
+  if (chrome.runtime.onInstalled && chrome.contextMenus) {
+    chrome.runtime.onInstalled.addListener(() => {
+      chrome.contextMenus.create({
+        id: "pyidm_download_link",
+        title: "Download with PyIDM",
+        contexts: ["link", "video", "audio"],
+      });
+    });
+  }
+
+  if (chrome.contextMenus && chrome.contextMenus.onClicked) {
+    chrome.contextMenus.onClicked.addListener((info, tab) => {
+      const targetUrl = info.linkUrl || info.srcUrl;
+      if (info.menuItemId === "pyidm_download_link" && isHttpUrl(targetUrl)) {
+        sendToDesktop("ENQUEUE_DOWNLOAD", { url: targetUrl, page_url: tab ? tab.url : "" }).then((resp) => {
+          if (resp && resp.type !== "DOWNLOAD_ACCEPTED") {
+            console.warn("[PyIDM] Context menu download failed:", resp.error_code, resp.reason);
+          }
+        });
+      }
+    });
+  }
+
+  if (chrome.runtime.onConnect) {
+    chrome.runtime.onConnect.addListener((port) => {
+      if (!port || port.name !== "pyidm-download") return;
+      let disconnected = false;
+      port.onDisconnect.addListener(() => {
+        disconnected = true;
+      });
+      port.onMessage.addListener((message) => {
+        if (!message || typeof message !== "object" || message.action !== "START_DOWNLOAD") return;
+        const safePost = (msg) => {
+          if (disconnected) return;
+          try {
+            port.postMessage(msg);
+          } catch (_err) {
+            disconnected = true;
+          }
+        };
+        sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", message.payload, {
+          onStage: (stage) => safePost({ type: "STAGE", stage }),
+        }).then(
+          (response) => safePost({ type: "RESULT", response }),
+          (err) =>
+            safePost({
+              type: "RESULT",
+              response: {
+                type: "DOWNLOAD_REJECTED",
+                error_code: ERROR_CODES.PYIDM_UNAVAILABLE,
+                reason: (err && err.message) || "PyIDM background worker unavailable.",
+              },
+            })
+        );
+      });
+    });
+  }
+
+  if (chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (!message || typeof message !== "object") return false;
+      const tabId = sender.tab ? sender.tab.id : -1;
+      const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
+
+      switch (message.action) {
+        case "START_DOWNLOAD":
+          sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", message.payload).then(sendResponse, () =>
+            sendResponse({
+              type: "DOWNLOAD_REJECTED",
+              error_code: ERROR_CODES.PYIDM_UNAVAILABLE,
+              reason: "PyIDM background worker unavailable.",
+            })
+          );
+          return true;
+
+        case "PING_NATIVE_HOST":
+          sendViaNative({ type: "PING", request_id: `ping_${++requestCounter}` }).then(sendResponse);
+          return true;
+
+        case "QUERY_FRAME_MEDIA":
+          sendResponse({
+            frameId,
+            observations: tabId >= 0 && typeof getFrameMedia === "function" ? getFrameMedia(tabId, frameId) : [],
+          });
+          return false;
+
+        case "FRAME_HELLO":
+          getParentFrameId(tabId, frameId).then((parentFrameId) =>
+            sendResponse({
+              frameId,
+              parentFrameId,
+              tabTitle: sender.tab && typeof sender.tab.title === "string" ? sender.tab.title : "",
+              tabUrl: sender.tab && typeof sender.tab.url === "string" ? sender.tab.url : "",
+            })
+          );
+          return true;
+
+        case "FETCH_MANIFEST":
+          fetchManifest(message.url, message.headers || {}).then(sendResponse);
+          return true;
+
+        case "RELAY_TO_PARENT":
+          if (tabId < 0 || frameId === 0) {
+            sendResponse({ ok: false });
+            return false;
+          }
+          getParentFrameId(tabId, frameId).then((parentFrameId) => {
+            if (parentFrameId >= 0) {
+              sendToFrame(tabId, parentFrameId, {
+                action: "FRAME_RELAY",
+                fromFrameId: frameId,
+                candidates: sanitizeRelay(message.candidates),
+              });
+            }
+            sendResponse({ ok: parentFrameId >= 0 });
+          });
+          return true;
+
+        default:
+          return false;
+      }
+    });
+  }
+}
+
+initBackgroundListeners();
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    NATIVE_HOST_NAME,
+    NATIVE_TIMEOUT_MS,
+    ERROR_CODES,
+    classifyNativeDisconnectError,
+    connectNativePort,
+    handleNativeMessage,
+    sendViaNative,
+    sendToDesktop,
+    initBackgroundListeners,
+    _resetForTesting() {
+      nativePort = null;
+      requestCounter = 0;
+      for (const entry of pendingRequests.values()) clearTimeout(entry.timer);
+      pendingRequests.clear();
+    },
+  };
+}
 
