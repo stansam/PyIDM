@@ -75,6 +75,15 @@ class Download:
         return self.destination_directory / self.filename
 
     @property
+    def progress_ratio(self) -> float:
+        """Progress as a ratio 0.0-1.0. Returns 1.0 for completed, 0.0 for unknown size."""
+        if self.total_size > 0:
+            return max(0.0, min(1.0, self.downloaded_bytes / self.total_size))
+        if self.status == DownloadStatus.COMPLETED:
+            return 1.0
+        return 0.0
+
+    @property
     def is_active(self) -> bool:
         """True if the download is actively occupying execution bandwidth."""
         return self.status in (

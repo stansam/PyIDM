@@ -28,6 +28,7 @@ class DownloadTableModel(QAbstractTableModel):
         "Speed",
         "ETA",
         "Status",
+        "Type",      # S38A: Media type badge (HLS/DASH/PROGRESSIVE/LIVE)
         "Category",
     ]
 
@@ -85,9 +86,12 @@ class DownloadTableModel(QAbstractTableModel):
             if col == 1:
                 return FileSize(dl.total_size).formatted
             if col == 2:
+                # S36B: Use progress_ratio property from Download entity
+                ratio = dl.progress_ratio
                 if dl.total_size > 0:
-                    pct = (dl.downloaded_bytes / dl.total_size) * 100.0
-                    return f"{pct:.1f}%"
+                    return f"{ratio * 100.0:.1f}%"
+                if dl.status == DownloadStatus.COMPLETED:
+                    return "100.0%"
                 return f"{FileSize(dl.downloaded_bytes).formatted}"
             if col == 3:
                 bps = self._speeds.get(str(dl.id), 0.0)
@@ -102,6 +106,13 @@ class DownloadTableModel(QAbstractTableModel):
             if col == 5:
                 return dl.status.value
             if col == 6:
+                # S38A: Media type badge
+                if dl.is_live:
+                    return "LIVE"
+                if dl.media_type:
+                    return dl.media_type
+                return "PROGRESSIVE"
+            if col == 7:
                 return dl.category.value
 
         if role == Qt.ItemDataRole.UserRole:
@@ -139,6 +150,10 @@ class DownloadTableModel(QAbstractTableModel):
         for row, dl in enumerate(self._downloads):
             if str(dl.id) == download_id:
                 dl.status = DownloadStatus(status_str)
+                # S37A: Invalidate speed/ETA caches on terminal status
+                if dl.status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.CANCELLED):
+                    self._speeds.pop(str(dl.id), None)
+                    self._etas.pop(str(dl.id), None)
                 idx = self.index(row, 5)
                 self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DisplayRole])
                 break

@@ -122,7 +122,16 @@ class SettingsDialog(QDialog):
 
         self.api_key_edit = QLineEdit(self.settings.api_secret_key)
         self.api_key_edit.setReadOnly(True)
-        br_form.addRow("Secret API Key:", self.api_key_edit)
+        self.api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.show_key_check = QCheckBox("Show")
+        self.show_key_check.toggled.connect(
+            self._on_show_key_toggled
+        )
+
+        key_layout = QHBoxLayout()
+        key_layout.addWidget(self.api_key_edit, 1)
+        key_layout.addWidget(self.show_key_check)
+        br_form.addRow("Secret API Key:", key_layout)
 
         # Native Messaging Cross-Browser Controls
         from app.infrastructure.browser.registration import (
@@ -164,6 +173,13 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self._save_and_accept)
         buttons.rejected.connect(self.reject)
         main_layout.addWidget(buttons)
+
+    def _on_show_key_toggled(self, checked: bool) -> None:
+        self.api_key_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal
+            if checked
+            else QLineEdit.EchoMode.Password
+        )
 
     def _refresh_browser_status(
         self, get_status_fn: Callable[[], dict[str, bool]] | None = None
