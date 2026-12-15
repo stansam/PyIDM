@@ -175,6 +175,7 @@ class DownloadStateLock:
     Prevents concurrent state transitions for a single download.
     One controller at a time may hold the transition lock.
     """
+
     _lock: threading.Lock
 
     def acquire_for_transition(self) -> None: ...

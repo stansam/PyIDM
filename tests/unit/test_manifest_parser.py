@@ -94,4 +94,3 @@ def test_media_variant_display_title() -> None:
     assert "1920x1080" in title
     assert "4500 kbps" in title
     assert "50.0 MB" in title
-

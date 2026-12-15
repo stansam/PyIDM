@@ -27,4 +27,3 @@ class DownloadProgress:
     @property
     def is_size_known(self) -> bool:
         return self.total_bytes is not None and self.total_bytes >= 0
-

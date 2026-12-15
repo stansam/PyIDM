@@ -54,9 +54,7 @@ class MockHttpHandler(BaseHTTPRequestHandler):
             self.send_response(206)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(slice_data)))
-            self.send_header(
-                "Content-Range", f"bytes {start}-{end}/{len(self.payload)}"
-            )
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(self.payload)}")
             self.send_header("ETag", self.etag)
             self.end_headers()
             self.wfile.write(slice_data)
@@ -84,4 +82,3 @@ class MockHttpServer:
     def stop(self) -> None:
         self._server.shutdown()
         self._server.server_close()
-

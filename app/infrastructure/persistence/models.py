@@ -92,4 +92,3 @@ class DownloadSegmentModel(Base):
         Index("ix_segments_download_id", "download_id"),
         CheckConstraint("start_byte <= end_byte", name="ck_segment_byte_order"),
     )
-

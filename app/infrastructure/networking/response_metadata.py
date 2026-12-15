@@ -22,7 +22,9 @@ class HttpResponseMetadata:
     content_disposition: str | None = None
 
     @classmethod
-    def from_headers(cls, status_code: int, headers: dict[str, str], final_url: str) -> HttpResponseMetadata:
+    def from_headers(
+        cls, status_code: int, headers: dict[str, str], final_url: str
+    ) -> HttpResponseMetadata:
         h = HttpHeaders(headers)
         cl_str = h.get("content-length")
         content_len = int(cl_str) if cl_str and cl_str.isdigit() else None
@@ -42,4 +44,3 @@ class HttpResponseMetadata:
             content_type=h.get("content-type"),
             content_disposition=h.get("content-disposition"),
         )
-

@@ -16,7 +16,9 @@ class ErrorClassifier:
 
     @staticmethod
     def classify(exc: Exception) -> FailureCategory:
-        if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, TimeoutError)):
+        if isinstance(
+            exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, TimeoutError)
+        ):
             return FailureCategory.TRANSIENT_NETWORK
         if isinstance(exc, httpx.HTTPStatusError):
             code = exc.response.status_code
@@ -63,7 +65,9 @@ class RetryCoordinator:
         if self._cancel_event.is_set():
             return False
 
-        delay = retry_after_sec if retry_after_sec is not None else policy.delay_for_attempt(attempt)
+        delay = (
+            retry_after_sec if retry_after_sec is not None else policy.delay_for_attempt(attempt)
+        )
         step = 0.1
         elapsed = 0.0
 

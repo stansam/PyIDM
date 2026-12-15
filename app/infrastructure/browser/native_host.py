@@ -39,6 +39,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
+
 def _read_exact(stream: IO[bytes], size: int) -> bytes:
     """Read exactly `size` bytes unless EOF is reached."""
     chunks: list[bytes] = []
@@ -130,7 +131,9 @@ class NativeMessagingHost:
             }
 
         if not isinstance(parsed, dict):
-            logger.warning("Native message root must be a JSON object, got %s", type(parsed).__name__)
+            logger.warning(
+                "Native message root must be a JSON object, got %s", type(parsed).__name__
+            )
             return {
                 "type": "__PROTOCOL_ERROR__",
                 "error_code": "INVALID_MESSAGE",
@@ -337,7 +340,9 @@ class NativeMessagingHost:
             return self._translate_desktop_response(resp, request_id, filename)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # Desktop GUI API is not listening on loopback; proceed to standalone fallback.
-            logger.info("Desktop GUI API not reachable on port %d; using standalone enqueue", api_port)
+            logger.info(
+                "Desktop GUI API not reachable on port %d; using standalone enqueue", api_port
+            )
         except httpx.ReadTimeout:
             return {
                 "type": "DOWNLOAD_REJECTED",
@@ -388,10 +393,10 @@ class NativeMessagingHost:
         fallback_filename: str,
     ) -> dict[str, object]:
         try:
-            body: object = resp.json()
+            parsed_body: object = resp.json()
         except Exception:
-            body: object = {}
-        resp_json: dict[str, object] = body if isinstance(body, dict) else {}
+            parsed_body = {}
+        resp_json: dict[str, object] = parsed_body if isinstance(parsed_body, dict) else {}
 
         if resp.status_code == 200:
             status_val = str(resp_json.get("status", "")).strip().lower()

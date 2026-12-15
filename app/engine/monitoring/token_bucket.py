@@ -47,4 +47,3 @@ class TokenBucket:
             self.rate = rate_bps
             self.capacity = rate_bps * 2.0
             self.tokens = min(self.tokens, self.capacity)
-

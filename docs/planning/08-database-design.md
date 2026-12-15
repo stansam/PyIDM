@@ -111,8 +111,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+
 class Base(DeclarativeBase):
     pass
+
 
 class DownloadModel(Base):
     __tablename__ = "downloads"
@@ -156,6 +158,7 @@ class DownloadModel(Base):
         ),
     )
 
+
 class DownloadSegmentModel(Base):
     __tablename__ = "download_segments"
 
@@ -190,6 +193,7 @@ On every SQLite connection establishment, PyIDM applies tuned PRAGMAs via SQLAlc
 ```python
 from sqlalchemy import event, Engine
 
+
 def configure_sqlite_pragmas(db_engine: Engine) -> None:
     @event.listens_for(db_engine, "connect")
     def set_pragmas(dbapi_connection, connection_record):
@@ -199,7 +203,7 @@ def configure_sqlite_pragmas(db_engine: Engine) -> None:
         cursor.execute("PRAGMA busy_timeout = 5000;")
         cursor.execute("PRAGMA foreign_keys = ON;")
         cursor.execute("PRAGMA cache_size = -65536;")  # 64 MB RAM cache
-        cursor.execute("PRAGMA mmap_size = 268435456;") # 256 MB memory-mapped I/O
+        cursor.execute("PRAGMA mmap_size = 268435456;")  # 256 MB memory-mapped I/O
         cursor.execute("PRAGMA temp_store = MEMORY;")
         cursor.close()
 ```

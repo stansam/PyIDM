@@ -74,4 +74,3 @@ class DownloadActionsController:
         """Display help and shortcut information dialog."""
         dlg = HelpDialog(parent)
         dlg.exec()
-

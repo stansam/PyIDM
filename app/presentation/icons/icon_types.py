@@ -90,4 +90,3 @@ class IconSize(Enum):
     TOOLBAR = QSize(20, 20)
     MEDIUM = QSize(24, 24)
     LARGE = QSize(32, 32)
-

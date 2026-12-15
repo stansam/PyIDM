@@ -28,7 +28,7 @@ class DownloadTableModel(QAbstractTableModel):
         "Speed",
         "ETA",
         "Status",
-        "Type",      # S38A: Media type badge (HLS/DASH/PROGRESSIVE/LIVE)
+        "Type",  # S38A: Media type badge (HLS/DASH/PROGRESSIVE/LIVE)
         "Category",
     ]
 
@@ -131,7 +131,12 @@ class DownloadTableModel(QAbstractTableModel):
         return None
 
     def update_progress(
-        self, download_id: str, downloaded_bytes: int, total_bytes: int, speed_bps: float, eta_sec: float
+        self,
+        download_id: str,
+        downloaded_bytes: int,
+        total_bytes: int,
+        speed_bps: float,
+        eta_sec: float,
     ) -> None:
         for row, dl in enumerate(self._downloads):
             if str(dl.id) == download_id:
@@ -151,7 +156,11 @@ class DownloadTableModel(QAbstractTableModel):
             if str(dl.id) == download_id:
                 dl.status = DownloadStatus(status_str)
                 # S37A: Invalidate speed/ETA caches on terminal status
-                if dl.status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.CANCELLED):
+                if dl.status in (
+                    DownloadStatus.COMPLETED,
+                    DownloadStatus.FAILED,
+                    DownloadStatus.CANCELLED,
+                ):
                     self._speeds.pop(str(dl.id), None)
                     self._etas.pop(str(dl.id), None)
                 idx = self.index(row, 5)

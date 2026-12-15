@@ -46,4 +46,3 @@ class DownloadTableView(QTableView):
         # Install custom segmented progress bar delegate on column 2 (Progress)
         self.progress_delegate = SegmentedProgressBarDelegate(self)
         self.setItemDelegateForColumn(2, self.progress_delegate)
-

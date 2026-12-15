@@ -48,4 +48,3 @@ class ProgressAggregator:
             if self.reporter:
                 progress = self.download.to_progress(0.0)
                 self.reporter.report_progress(self.download.id, progress)
-

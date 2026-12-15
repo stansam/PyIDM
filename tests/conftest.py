@@ -21,4 +21,3 @@ def tmp_temp_dir(tmp_path: Path) -> Path:
     temp_dir = tmp_path / ".pyidm_temp"
     temp_dir.mkdir(parents=True, exist_ok=True)
     return temp_dir
-

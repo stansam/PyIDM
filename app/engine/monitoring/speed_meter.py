@@ -43,4 +43,3 @@ class RollingSpeedMeter:
     def reset(self) -> None:
         with self._lock:
             self._samples.clear()
-

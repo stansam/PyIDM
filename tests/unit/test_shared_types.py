@@ -26,4 +26,3 @@ def test_result_err() -> None:
 
 def test_priority_ordering() -> None:
     assert Priority.LOW < Priority.NORMAL < Priority.HIGH < Priority.URGENT
-

@@ -17,7 +17,6 @@ DEFAULT_MDI_REGISTRY: dict[IconName, str] = {
     IconName.REMOVE: "mdi6.minus-circle-outline",
     IconName.ADD: "mdi6.plus",
     IconName.REFRESH: "mdi6.refresh",
-
     # Navigation & Filters
     IconName.ALL_TASKS: "mdi6.view-list",
     IconName.DOWNLOADING: "mdi6.download",
@@ -26,7 +25,6 @@ DEFAULT_MDI_REGISTRY: dict[IconName, str] = {
     IconName.CHECK_FAILED: "mdi6.close-circle",
     IconName.QUEUE: "mdi6.format-list-numbered",
     IconName.CLIPBOARD: "mdi6.clipboard-text-outline",
-
     # Categories
     IconName.DOCUMENT: "mdi6.file-document-outline",
     IconName.ARCHIVE: "mdi6.archive-outline",
@@ -34,7 +32,6 @@ DEFAULT_MDI_REGISTRY: dict[IconName, str] = {
     IconName.AUDIO: "mdi6.music-note",
     IconName.APPLICATION: "mdi6.application",
     IconName.OTHER_FILE: "mdi6.file-question-outline",
-
     # Application & Actions
     IconName.SETTINGS: "mdi6.cog-outline",
     IconName.SEARCH: "mdi6.magnify",
@@ -53,14 +50,11 @@ DEFAULT_MDI_REGISTRY: dict[IconName, str] = {
     IconName.UPDATE: "mdi6.refresh",
     IconName.SELECT_ALL: "mdi6.select-all",
     IconName.ENGINE_ACTIVE: "mdi6.check-circle",
-
     # Modes
     IconName.COMPACT_MODE: "mdi6.arrow-collapse",
     IconName.EXPANDED_MODE: "mdi6.arrow-expand",
-
     # Status & Alerts
     IconName.ERROR: "mdi6.alert-circle-outline",
     IconName.WARNING: "mdi6.alert-outline",
     IconName.INFO: "mdi6.information-outline",
 }
-

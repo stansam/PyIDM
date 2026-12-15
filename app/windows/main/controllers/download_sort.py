@@ -21,4 +21,3 @@ class DownloadSortController:
         elif key == "date":
             sorted_list.sort(key=lambda d: d.created_at, reverse=True)
         return sorted_list
-

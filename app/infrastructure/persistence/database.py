@@ -55,4 +55,3 @@ def create_session_factory(engine: Engine) -> scoped_session[Session]:
             expire_on_commit=False,
         )
     )
-

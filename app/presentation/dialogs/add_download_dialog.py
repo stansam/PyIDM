@@ -63,7 +63,9 @@ class AddDownloadDialog(QDialog):
         self.dir_edit = QLineEdit(str(self.selected_dir))
         self.dir_edit.setReadOnly(True)
         browse_btn = QPushButton("Browse...")
-        browse_btn.setIcon(self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL))
+        browse_btn.setIcon(
+            self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL)
+        )
         browse_btn.clicked.connect(self._on_browse)
         dir_layout.addWidget(self.dir_edit)
         dir_layout.addWidget(browse_btn)
@@ -92,7 +94,9 @@ class AddDownloadDialog(QDialog):
             pass
 
     def _on_browse(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "Select Download Directory", str(self.selected_dir))
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Select Download Directory", str(self.selected_dir)
+        )
         if chosen:
             self.selected_dir = Path(chosen)
             self.dir_edit.setText(str(self.selected_dir))

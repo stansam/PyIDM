@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
@@ -33,9 +31,8 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         index: QModelIndex | QPersistentModelIndex,
     ) -> None:
         """Paint custom progress bar when rendering the Progress column."""
-        # Explicit type cast to satisfy static analyzer
         opt: QStyleOptionViewItem = option
-        
+
         data_obj = index.data(Qt.ItemDataRole.UserRole)
         if not isinstance(data_obj, Download):
             super().paint(painter, opt, index)
@@ -50,17 +47,17 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         # Draw selection background if selected
-        if opt.state & QStyle.StateFlag.State_Selected:  # type: ignore[operator]
-            painter.fillRect(opt.rect, opt.palette.highlight())  # type: ignore[arg-type]
+        if opt.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(opt.rect, opt.palette.highlight())
 
         # Inner bar bounds with margins
         margin_x = 8
         margin_y = 6
         bar_rect = QRect(
-            opt.rect.x() + margin_x,  # type: ignore[attr-defined]
-            opt.rect.y() + margin_y,  # type: ignore[attr-defined]
-            max(0, opt.rect.width() - (margin_x * 2)),  # type: ignore[attr-defined]
-            max(0, opt.rect.height() - (margin_y * 2)),  # type: ignore[attr-defined]
+            opt.rect.x() + margin_x,
+            opt.rect.y() + margin_y,
+            max(0, opt.rect.width() - (margin_x * 2)),
+            max(0, opt.rect.height() - (margin_y * 2)),
         )
 
         radius = 4
@@ -85,7 +82,11 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
                 DownloadStatus.VERIFYING,
             ):
                 color = self.COLOR_DOWNLOADING
-            elif download.status in (DownloadStatus.PAUSED, DownloadStatus.PAUSING, DownloadStatus.QUEUED):
+            elif download.status in (
+                DownloadStatus.PAUSED,
+                DownloadStatus.PAUSING,
+                DownloadStatus.QUEUED,
+            ):
                 color = self.COLOR_PAUSED
             elif download.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
                 color = self.COLOR_FAILED
@@ -95,9 +96,13 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(fill_rect, radius, radius)
 
         # Progress text label (e.g. "75.4%")
-        pct_text = f"{ratio * 100.0:.1f}%" if download.total_size > 0 or download.status == DownloadStatus.COMPLETED else "--"
+        pct_text = (
+            f"{ratio * 100.0:.1f}%"
+            if download.total_size > 0 or download.status == DownloadStatus.COMPLETED
+            else "--"
+        )
         painter.setPen(self.TEXT_COLOR)
-        font = QFont(opt.font)  # type: ignore[arg-type]
+        font = QFont(opt.font)
         font.setPointSize(max(8, font.pointSize() - 1))
         font.setBold(True)
         painter.setFont(font)
@@ -113,4 +118,3 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         """Provide comfortable row height for progress bar painting."""
         base_size = super().sizeHint(option, index)
         return QSize(base_size.width(), max(base_size.height(), 32))
-

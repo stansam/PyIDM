@@ -187,4 +187,3 @@ def test_download_segment_lifecycle() -> None:
     assert seg.downloaded_bytes == 1000
     assert seg.is_complete is True
     assert seg.status == SegmentStatus.COMPLETED
-

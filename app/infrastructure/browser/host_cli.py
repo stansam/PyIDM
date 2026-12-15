@@ -24,9 +24,7 @@ def _configure_logging() -> logging.Logger:
     root_logger = logging.getLogger("PyIDM")
     root_logger.setLevel(logging.INFO)
     if not root_logger.handlers:
-        formatter = logging.Formatter(
-            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-        )
+        formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
         file_handler = RotatingFileHandler(
             log_file, maxBytes=1_048_576, backupCount=3, encoding="utf-8"
         )

@@ -5,4 +5,3 @@ from app.presentation.delegates.segmented_progress_delegate import (
 )
 
 __all__ = ["SegmentedProgressBarDelegate"]
-

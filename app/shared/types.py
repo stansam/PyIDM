@@ -56,4 +56,3 @@ class Priority(enum.IntEnum):
     NORMAL = 2
     HIGH = 3
     URGENT = 4
-

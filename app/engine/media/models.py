@@ -62,4 +62,3 @@ class MediaDownloadRequest:
     headers: dict[str, str] = field(default_factory=dict)
     cookies: str | None = None
     is_drm_protected: bool = False
-

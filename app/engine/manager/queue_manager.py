@@ -101,7 +101,11 @@ class QueueManager:
                         break
 
                     dl = self.download_repo.get_by_id(dl_id)
-                    if dl and dl.status in (DownloadStatus.PENDING, DownloadStatus.QUEUED, DownloadStatus.PAUSED):
+                    if dl and dl.status in (
+                        DownloadStatus.PENDING,
+                        DownloadStatus.QUEUED,
+                        DownloadStatus.PAUSED,
+                    ):
                         if self.download_manager.start_download(dl_id):
                             dispatched += 1
 

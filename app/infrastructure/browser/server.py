@@ -24,6 +24,7 @@ from app.shared.constants import API_KEY_HEADER_NAME
 
 class AddDownloadPayload(BaseModel):
     """Extended payload matching MediaDownloadRequest for full metadata preservation (S11)."""
+
     url: str
     filename: str | None = None
     headers: dict[str, str] | None = None
@@ -167,7 +168,9 @@ def create_browser_api_app(container: Container) -> FastAPI:
                     "status": "prompted",
                     "url": payload.url,
                     "download_id": str(download_id_val) if download_id_val else "",
-                    "filename": str(final_filename_val) if final_filename_val else (payload.filename or ""),
+                    "filename": str(final_filename_val)
+                    if final_filename_val
+                    else (payload.filename or ""),
                 }
             return {"status": "cancelled", "url": payload.url}
 

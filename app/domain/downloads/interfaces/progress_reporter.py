@@ -22,13 +22,10 @@ class ProgressReporter(Protocol):
         """Report raw bytes received by a specific worker."""
         ...
 
-    def report_status_change(
-        self, download_id: DownloadId, new_status: DownloadStatus
-    ) -> None:
+    def report_status_change(self, download_id: DownloadId, new_status: DownloadStatus) -> None:
         """Report a validated lifecycle transition."""
         ...
 
     def report_error(self, download_id: DownloadId, error_message: str) -> None:
         """Report an unrecoverable failure event."""
         ...
-

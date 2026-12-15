@@ -184,18 +184,31 @@ class MainToolbar(QToolBar):
         self.cancel_action.setIcon(icons.get(IconName.STOP, IconColor.ERROR, IconSize.TOOLBAR))
         self.delete_action.setIcon(icons.get(IconName.DELETE, IconColor.ERROR, IconSize.TOOLBAR))
         self.sort_btn.setIcon(icons.get(IconName.SORT, IconColor.SECONDARY, IconSize.TOOLBAR))
-        self.settings_action.setIcon(icons.get(IconName.SETTINGS, IconColor.SECONDARY, IconSize.TOOLBAR))
+        self.settings_action.setIcon(
+            icons.get(IconName.SETTINGS, IconColor.SECONDARY, IconSize.TOOLBAR)
+        )
         self.help_action.setIcon(icons.get(IconName.HELP, IconColor.PRIMARY, IconSize.TOOLBAR))
 
         if is_compact_mode:
-            self.mode_toggle_btn.setIcon(icons.get(IconName.EXPANDED_MODE, IconColor.SECONDARY, IconSize.TOOLBAR))
+            self.mode_toggle_btn.setIcon(
+                icons.get(IconName.EXPANDED_MODE, IconColor.SECONDARY, IconSize.TOOLBAR)
+            )
         else:
-            self.mode_toggle_btn.setIcon(icons.get(IconName.COMPACT_MODE, IconColor.SECONDARY, IconSize.TOOLBAR))
+            self.mode_toggle_btn.setIcon(
+                icons.get(IconName.COMPACT_MODE, IconColor.SECONDARY, IconSize.TOOLBAR)
+            )
 
         self.search_action.setIcon(icons.get(IconName.SEARCH, IconColor.SECONDARY, IconSize.SMALL))
 
-        self.sort_name_action.setIcon(icons.get(IconName.FILE, IconColor.SECONDARY, IconSize.COMPACT))
-        self.sort_size_action.setIcon(icons.get(IconName.DOWNLOAD, IconColor.SECONDARY, IconSize.COMPACT))
-        self.sort_status_action.setIcon(icons.get(IconName.CHECK_COMPLETED, IconColor.SECONDARY, IconSize.COMPACT))
-        self.sort_date_action.setIcon(icons.get(IconName.WAITING, IconColor.SECONDARY, IconSize.COMPACT))
-
+        self.sort_name_action.setIcon(
+            icons.get(IconName.FILE, IconColor.SECONDARY, IconSize.COMPACT)
+        )
+        self.sort_size_action.setIcon(
+            icons.get(IconName.DOWNLOAD, IconColor.SECONDARY, IconSize.COMPACT)
+        )
+        self.sort_status_action.setIcon(
+            icons.get(IconName.CHECK_COMPLETED, IconColor.SECONDARY, IconSize.COMPACT)
+        )
+        self.sort_date_action.setIcon(
+            icons.get(IconName.WAITING, IconColor.SECONDARY, IconSize.COMPACT)
+        )

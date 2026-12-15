@@ -54,7 +54,9 @@ class SettingsDialog(QDialog):
         self.dir_edit = QLineEdit(str(self.settings.download_dir))
         self.dir_edit.setReadOnly(True)
         browse_btn = QPushButton("Browse...")
-        browse_btn.setIcon(self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL))
+        browse_btn.setIcon(
+            self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL)
+        )
         browse_btn.clicked.connect(self._on_browse_dir)
         dir_layout.addWidget(self.dir_edit)
         dir_layout.addWidget(browse_btn)
@@ -124,9 +126,7 @@ class SettingsDialog(QDialog):
         self.api_key_edit.setReadOnly(True)
         self.api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.show_key_check = QCheckBox("Show")
-        self.show_key_check.toggled.connect(
-            self._on_show_key_toggled
-        )
+        self.show_key_check.toggled.connect(self._on_show_key_toggled)
 
         key_layout = QHBoxLayout()
         key_layout.addWidget(self.api_key_edit, 1)
@@ -141,7 +141,9 @@ class SettingsDialog(QDialog):
         )
 
         self.ext_ids_edit = QLineEdit()
-        self.ext_ids_edit.setPlaceholderText("Optional extra Chromium extension ID(s), comma-separated")
+        self.ext_ids_edit.setPlaceholderText(
+            "Optional extra Chromium extension ID(s), comma-separated"
+        )
         br_form.addRow("Extra Extension IDs:", self.ext_ids_edit)
 
         reg_layout = QHBoxLayout()
@@ -158,7 +160,9 @@ class SettingsDialog(QDialog):
         self._refresh_browser_status(get_browser_status)
         br_form.addRow("Active Browsers:", self.status_label)
 
-        self.browser_dialog_check = QCheckBox("Show download confirmation dialog for browser downloads")
+        self.browser_dialog_check = QCheckBox(
+            "Show download confirmation dialog for browser downloads"
+        )
         self.browser_dialog_check.setChecked(self.settings.show_browser_download_dialog)
         br_form.addRow("Prompt Dialog:", self.browser_dialog_check)
 
@@ -180,9 +184,7 @@ class SettingsDialog(QDialog):
 
     def _on_show_key_toggled(self, checked: bool) -> None:
         self.api_key_edit.setEchoMode(
-            QLineEdit.EchoMode.Normal
-            if checked
-            else QLineEdit.EchoMode.Password
+            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
         )
 
     def _refresh_browser_status(

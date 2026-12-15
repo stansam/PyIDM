@@ -78,4 +78,3 @@ class CategoryClassifier:
         # Fallback to extension check
         ext = Path(filename).suffix.lower()
         return _EXTENSION_MAP.get(ext, DownloadCategory.OTHER)
-

@@ -18,15 +18,11 @@ from app.shared.constants import (
 class AppSettings(BaseSettings):
     """Strongly typed application configuration."""
 
-    download_dir: Path = Field(
-        default_factory=lambda: Path.home() / "Downloads" / "PyIDM"
-    )
+    download_dir: Path = Field(default_factory=lambda: Path.home() / "Downloads" / "PyIDM")
     temp_dir: Path = Field(
         default_factory=lambda: Path.home() / "Downloads" / "PyIDM" / ".pyidm_temp"
     )
-    db_path: Path = Field(
-        default_factory=lambda: Path.home() / ".pyidm" / "pyidm.db"
-    )
+    db_path: Path = Field(default_factory=lambda: Path.home() / ".pyidm" / "pyidm.db")
     max_concurrent_downloads: int = 3
     default_connections: int = DEFAULT_CONNECTIONS_PER_DOWNLOAD
     chunk_size_bytes: int = DEFAULT_CHUNK_SIZE_BYTES

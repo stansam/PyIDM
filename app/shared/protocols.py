@@ -27,4 +27,3 @@ class Disposable(Protocol):
     def dispose(self) -> None:
         """Release underlying resources, file handles, or network sockets."""
         ...
-

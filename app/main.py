@@ -44,6 +44,7 @@ def main() -> int:
 
     # 4. Start Local Browser API Server (127.0.0.1:8743)
     from app.infrastructure.browser.server import LocalApiServer
+
     api_server = LocalApiServer(container)
     api_server.start()
 

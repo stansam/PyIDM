@@ -15,9 +15,7 @@ class InvalidTransitionError(PyIDMDomainError):
     """Raised when an illegal state machine transition is attempted."""
 
     def __init__(self, current_state: str, attempted_state: str) -> None:
-        super().__init__(
-            f"Invalid state transition from '{current_state}' to '{attempted_state}'"
-        )
+        super().__init__(f"Invalid state transition from '{current_state}' to '{attempted_state}'")
         self.current_state = current_state
         self.attempted_state = attempted_state
 
@@ -61,4 +59,3 @@ class InvalidFilenameError(PyIDMDomainError):
         super().__init__(f"Invalid destination filename '{filename}': {reason}")
         self.filename = filename
         self.reason = reason
-

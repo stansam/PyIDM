@@ -46,9 +46,7 @@ def test_create_host_manifests_with_spaces_and_valid_origins(tmp_path: Path) -> 
     c_data = json.loads(chromium_manifest.read_text(encoding="utf-8"))
     assert c_data["name"] == HOST_NAME
     assert c_data["type"] == "stdio"
-    assert c_data["allowed_origins"] == [
-        f"chrome-extension://{DEFAULT_CHROMIUM_EXTENSION_ID}/"
-    ]
+    assert c_data["allowed_origins"] == [f"chrome-extension://{DEFAULT_CHROMIUM_EXTENSION_ID}/"]
     assert "chrome-extension://*" not in c_data["allowed_origins"]
     launcher = Path(c_data["path"])
     assert launcher.is_file()
@@ -177,9 +175,7 @@ def test_repeated_registration_idempotent_with_mocked_winreg(
     def fake_create_key_ex(_root: int, sub_key: str, _res: int, _acc: int) -> FakeKey:
         return FakeKey(sub_key)
 
-    def fake_set_value_ex(
-        key: FakeKey, value_name: str, _res: int, _typ: int, data: str
-    ) -> None:
+    def fake_set_value_ex(key: FakeKey, value_name: str, _res: int, _typ: int, data: str) -> None:
         assert value_name == ""
         store[key.full_key] = data
 

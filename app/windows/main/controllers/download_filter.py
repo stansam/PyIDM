@@ -54,7 +54,8 @@ class DownloadFilterController:
         c_all = len(all_downloads)
         c_active = sum(1 for d in all_downloads if d.status == DownloadStatus.DOWNLOADING)
         c_waiting = sum(
-            1 for d in all_downloads
+            1
+            for d in all_downloads
             if d.status in (DownloadStatus.QUEUED, DownloadStatus.PENDING, DownloadStatus.PAUSED)
         )
         c_done = sum(1 for d in all_downloads if d.status == DownloadStatus.COMPLETED)
@@ -69,13 +70,17 @@ class DownloadFilterController:
             filtered = [d for d in filtered if d.status == DownloadStatus.DOWNLOADING]
         elif self.current_filter == "WAITING":
             filtered = [
-                d for d in filtered
-                if d.status in (DownloadStatus.QUEUED, DownloadStatus.PENDING, DownloadStatus.PAUSED)
+                d
+                for d in filtered
+                if d.status
+                in (DownloadStatus.QUEUED, DownloadStatus.PENDING, DownloadStatus.PAUSED)
             ]
         elif self.current_filter == "FINISHED":
             filtered = [
-                d for d in filtered
-                if d.status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.CANCELLED)
+                d
+                for d in filtered
+                if d.status
+                in (DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.CANCELLED)
             ]
         elif self.current_filter.startswith("CAT_"):
             cat_name = self.current_filter[4:]
@@ -87,4 +92,3 @@ class DownloadFilterController:
             filtered = [d for d in filtered if q in d.filename.lower() or q in d.url.raw.lower()]
 
         return filtered
-

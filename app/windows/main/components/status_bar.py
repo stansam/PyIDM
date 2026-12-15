@@ -28,4 +28,3 @@ class MainStatusBar(QStatusBar):
         """Update aggregate download speed indicator."""
         speed_str = DownloadSpeed(speed_bps).formatted if speed_bps > 0 else "0.00 B/s"
         self.speed_indicator_label.setText(f"Speed: {speed_str}")
-

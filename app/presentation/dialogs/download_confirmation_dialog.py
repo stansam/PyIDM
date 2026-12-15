@@ -52,7 +52,13 @@ class SizeProbeThread(QThread):
 
     size_resolved = Signal(str, int)
 
-    def __init__(self, url: str, page_url: str | None = None, headers: dict[str, str] | None = None, cookies: str | None = None) -> None:
+    def __init__(
+        self,
+        url: str,
+        page_url: str | None = None,
+        headers: dict[str, str] | None = None,
+        cookies: str | None = None,
+    ) -> None:
         super().__init__()
         self.url = url
         self.page_url = page_url
@@ -127,12 +133,20 @@ class SizeProbeThread(QThread):
                 if resp.status_code == 200:
                     text = resp.text
                     if "#EXT-X-STREAM-INF" in text:
-                        bandwidths = [int(m.group(1)) for m in re.finditer(r"BANDWIDTH=(\d+)", text)]
-                        bw_info = f"{max(bandwidths) // 1000} kbps" if bandwidths else "Multi-Quality"
-                        self.size_resolved.emit(f"HLS Master ({len(bandwidths)} Streams, Max {bw_info})", 0)
+                        bandwidths = [
+                            int(m.group(1)) for m in re.finditer(r"BANDWIDTH=(\d+)", text)
+                        ]
+                        bw_info = (
+                            f"{max(bandwidths) // 1000} kbps" if bandwidths else "Multi-Quality"
+                        )
+                        self.size_resolved.emit(
+                            f"HLS Master ({len(bandwidths)} Streams, Max {bw_info})", 0
+                        )
                         return
                     elif "#EXTINF" in text:
-                        durations = [float(m.group(1)) for m in re.finditer(r"#EXTINF:([\d.]+)", text)]
+                        durations = [
+                            float(m.group(1)) for m in re.finditer(r"#EXTINF:([\d.]+)", text)
+                        ]
                         total_sec = sum(durations)
                         est_bytes = int(2500000 * total_sec / 8)
                         mins = int(total_sec // 60)
@@ -195,6 +209,12 @@ class DownloadConfirmationDialog(QDialog):
         container_from_meta = self.metadata.get("container")
         if container_from_meta and isinstance(container_from_meta, str):
             self.expected_extension = f".{container_from_meta.lstrip('.')}"
+            # When container is from metadata, derive initial_name from suggested_filename or URL
+            try:
+                parsed_url = DownloadUrl.parse(self.raw_url)
+                initial_name = FilenameResolver.resolve(suggested_filename, parsed_url, set())
+            except Exception:
+                initial_name = suggested_filename or "download.mp4"
         else:
             try:
                 parsed_url = DownloadUrl.parse(self.raw_url)
@@ -206,7 +226,17 @@ class DownloadConfirmationDialog(QDialog):
             if raw_suffix in (".m3u8", ".mpd"):
                 initial_name = f"{Path(initial_name).stem}.mp4"
                 self.expected_extension = ".mp4"
-            elif raw_suffix in {".mp4", ".webm", ".mkv", ".mov", ".avi", ".ts", ".m4a", ".mp3", ".flv"}:
+            elif raw_suffix in {
+                ".mp4",
+                ".webm",
+                ".mkv",
+                ".mov",
+                ".avi",
+                ".ts",
+                ".m4a",
+                ".mp3",
+                ".flv",
+            }:
                 self.expected_extension = raw_suffix
             else:
                 self.expected_extension = raw_suffix if raw_suffix else ".mp4"
@@ -217,7 +247,9 @@ class DownloadConfirmationDialog(QDialog):
             self.icons.get(IconName.FILE, IconColor.PRIMARY, IconSize.SMALL),
             QLineEdit.ActionPosition.LeadingPosition,
         )
-        self.filename_stem_edit.setToolTip("Edit file name (file extension and type are preserved automatically)")
+        self.filename_stem_edit.setToolTip(
+            "Edit file name (file extension and type are preserved automatically)"
+        )
 
         # File format dropdown - S27B: Lock to metadata container, no user override
         self.ext_combo = QComboBox()
@@ -236,7 +268,9 @@ class DownloadConfirmationDialog(QDialog):
         self.dir_edit = QLineEdit(str(self.selected_dir))
         self.dir_edit.setReadOnly(True)
         browse_btn = QPushButton("Browse...")
-        browse_btn.setIcon(self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL))
+        browse_btn.setIcon(
+            self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL)
+        )
         browse_btn.clicked.connect(self._on_browse)
         dir_layout.addWidget(self.dir_edit)
         dir_layout.addWidget(browse_btn)
@@ -329,7 +363,9 @@ class DownloadConfirmationDialog(QDialog):
             else:
                 headers_typed = {}
             cookies_str = str(cookies) if cookies else ""
-            self._probe_thread = SizeProbeThread(self.raw_url, page_url=self.page_url, headers=headers_typed, cookies=cookies_str)
+            self._probe_thread = SizeProbeThread(
+                self.raw_url, page_url=self.page_url, headers=headers_typed, cookies=cookies_str
+            )
             self._probe_thread.size_resolved.connect(self._on_size_resolved)
             self._probe_thread.start()
 
@@ -339,7 +375,9 @@ class DownloadConfirmationDialog(QDialog):
         self.size_label.setStyleSheet("color: #4ade80;")
 
     def _on_browse(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "Select Save Directory", str(self.selected_dir))
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Select Save Directory", str(self.selected_dir)
+        )
         if chosen:
             self.selected_dir = Path(chosen)
             self.dir_edit.setText(str(self.selected_dir))
@@ -378,7 +416,17 @@ class DownloadConfirmationDialog(QDialog):
             clean_stem = clean_stem[: -len(chosen_ext)]
 
         final_filename = f"{clean_stem}{chosen_ext}"
-        category = self.category_combo.currentData()
+        category_data = self.category_combo.currentData()
+        # Ensure category is a DownloadCategory enum (defensive: currentData() should return enum)
+        if isinstance(category_data, DownloadCategory):
+            category = category_data
+        elif isinstance(category_data, str):
+            try:
+                category = DownloadCategory(category_data.upper())
+            except ValueError:
+                category = DownloadCategory.OTHER
+        else:
+            category = DownloadCategory.OTHER
 
         # Return metadata for downstream use
         returned_metadata = {

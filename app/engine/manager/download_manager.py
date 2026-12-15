@@ -77,7 +77,9 @@ class DownloadManager:
             thread.start()
             return True
 
-    def _run_orchestrator(self, download_id: DownloadId, orchestrator: DownloadOrchestrator) -> None:
+    def _run_orchestrator(
+        self, download_id: DownloadId, orchestrator: DownloadOrchestrator
+    ) -> None:
         try:
             orchestrator.run()
         finally:

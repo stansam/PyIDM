@@ -30,4 +30,3 @@ def test_http_stream_client_range_inspection() -> None:
         client.close()
     finally:
         server.stop()
-

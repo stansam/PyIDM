@@ -8,4 +8,3 @@ class DownloadStrategy(StrEnum):
 
     SINGLE_STREAM = "SINGLE_STREAM"
     SEGMENTED = "SEGMENTED"
-

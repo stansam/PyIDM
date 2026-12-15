@@ -38,9 +38,7 @@ class DownloadSignalEmitter(QObject):
     ) -> None:
         pass
 
-    def report_status_change(
-        self, download_id: DownloadId, new_status: DownloadStatus
-    ) -> None:
+    def report_status_change(self, download_id: DownloadId, new_status: DownloadStatus) -> None:
         self.status_changed.emit(str(download_id), new_status.value)
         if new_status == DownloadStatus.COMPLETED:
             self.download_completed.emit(str(download_id))

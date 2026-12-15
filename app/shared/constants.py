@@ -26,4 +26,3 @@ ASSEMBLING_SUFFIX: Final[str] = ".assembling"
 DEFAULT_LOOPBACK_HOST: Final[str] = "127.0.0.1"
 DEFAULT_LOOPBACK_PORT: Final[int] = 8743
 API_KEY_HEADER_NAME: Final[str] = "X-PyIDM-Key"
-

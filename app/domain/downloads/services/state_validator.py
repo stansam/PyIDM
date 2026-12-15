@@ -29,12 +29,8 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.CANCELLED,
         }
     ),
-    DownloadStatus.PAUSING: frozenset(
-        {DownloadStatus.PAUSED, DownloadStatus.FAILED}
-    ),
-    DownloadStatus.PAUSED: frozenset(
-        {DownloadStatus.RESUMING, DownloadStatus.CANCELLED}
-    ),
+    DownloadStatus.PAUSING: frozenset({DownloadStatus.PAUSED, DownloadStatus.FAILED}),
+    DownloadStatus.PAUSED: frozenset({DownloadStatus.RESUMING, DownloadStatus.CANCELLED}),
     DownloadStatus.RESUMING: frozenset(
         {
             DownloadStatus.DOWNLOADING,
@@ -42,12 +38,8 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.CANCELLED,
         }
     ),
-    DownloadStatus.VERIFYING: frozenset(
-        {DownloadStatus.ASSEMBLING, DownloadStatus.FAILED}
-    ),
-    DownloadStatus.ASSEMBLING: frozenset(
-        {DownloadStatus.COMPLETED, DownloadStatus.FAILED}
-    ),
+    DownloadStatus.VERIFYING: frozenset({DownloadStatus.ASSEMBLING, DownloadStatus.FAILED}),
+    DownloadStatus.ASSEMBLING: frozenset({DownloadStatus.COMPLETED, DownloadStatus.FAILED}),
     DownloadStatus.COMPLETED: frozenset(),  # Terminal
     DownloadStatus.FAILED: frozenset(
         {DownloadStatus.PENDING}  # Manual retry resets to PENDING
@@ -70,4 +62,3 @@ class DownloadStateValidator:
     def valid_next_states(current: DownloadStatus) -> frozenset[DownloadStatus]:
         """Return all legal states that can follow the current state."""
         return _VALID_TRANSITIONS.get(current, frozenset())
-

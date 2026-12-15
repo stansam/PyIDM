@@ -119,4 +119,3 @@ class HttpStreamClient:
     def close(self) -> None:
         """Close connection pool and release resources."""
         self._client.close()
-

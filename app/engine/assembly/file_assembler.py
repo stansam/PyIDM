@@ -59,4 +59,3 @@ class FileAssembler:
             if assembling_path.exists():
                 assembling_path.unlink()
             raise
-

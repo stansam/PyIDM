@@ -139,4 +139,3 @@ class SqlSegmentRepository(SegmentRepository):
             )
             session.execute(stmt)
             session.commit()
-

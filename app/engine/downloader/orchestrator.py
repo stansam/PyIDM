@@ -89,9 +89,7 @@ class DownloadOrchestrator:
                         self.download.id, DownloadStatus.INSPECTING
                     )
 
-                meta = self.http_client.inspect(
-                    self.download.url.raw, self.download.custom_headers
-                )
+                meta = self.http_client.inspect(self.download.url.raw, self.download.custom_headers)
 
                 if meta.content_length:
                     self.download.total_size = meta.content_length
@@ -131,14 +129,15 @@ class DownloadOrchestrator:
 
             if not segments:
                 temp_dir.mkdir(parents=True, exist_ok=True)
-                if self.download.strategy == DownloadStrategy.SEGMENTED and self.download.total_size > 0:
+                if (
+                    self.download.strategy == DownloadStrategy.SEGMENTED
+                    and self.download.total_size > 0
+                ):
                     ranges = SegmentCalculator.calculate(
                         self.download.total_size, self.download.connection_count
                     )
                 else:
-                    ranges = SegmentCalculator.calculate(
-                        self.download.total_size, 1
-                    )
+                    ranges = SegmentCalculator.calculate(self.download.total_size, 1)
 
                 segments = []
                 for idx, r in enumerate(ranges):
@@ -157,7 +156,9 @@ class DownloadOrchestrator:
                 manifest = DownloadManifest(
                     download_id=str(self.download.id),
                     total_size=self.download.total_size,
-                    strategy=self.download.strategy.value if self.download.strategy else "SINGLE_STREAM",
+                    strategy=self.download.strategy.value
+                    if self.download.strategy
+                    else "SINGLE_STREAM",
                     etag=self.download.etag,
                     last_modified=self.download.last_modified,
                     created_at=datetime.now(UTC).isoformat(),
@@ -183,7 +184,10 @@ class DownloadOrchestrator:
                 self.manifest_storage.save(manifest)
             else:
                 # S30B: Resume - recalculate ranges preserving existing segment boundaries
-                if self.download.strategy == DownloadStrategy.SEGMENTED and self.download.total_size > 0:
+                if (
+                    self.download.strategy == DownloadStrategy.SEGMENTED
+                    and self.download.total_size > 0
+                ):
                     ranges = SegmentCalculator.calculate_resume(
                         segments, self.download.total_size, self.download.connection_count
                     )

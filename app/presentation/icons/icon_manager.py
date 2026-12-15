@@ -140,40 +140,64 @@ class IconManager:
         self._cache.clear()
 
     # Semantic convenience shortcuts
-    def add(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def add(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.ADD, color, size)
 
-    def resume(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def resume(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.RESUME, color, size)
 
-    def pause(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def pause(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.PAUSE, color, size)
 
-    def stop(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def stop(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.STOP, color, size)
 
-    def delete(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def delete(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.DELETE, color, size)
 
-    def settings(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def settings(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.SETTINGS, color, size)
 
-    def search(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def search(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.SEARCH, color, size)
 
-    def folder(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def folder(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.FOLDER, color, size)
 
-    def file(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def file(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.FILE, color, size)
 
-    def help(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def help(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.HELP, color, size)
 
-    def completed(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def completed(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.CHECK_COMPLETED, color or IconColor.SUCCESS, size)
 
-    def error(self, color: IconColor | str | None = None, size: IconSize | QSize | None = None) -> QIcon:
+    def error(
+        self, color: IconColor | str | None = None, size: IconSize | QSize | None = None
+    ) -> QIcon:
         return self.get(IconName.ERROR, color or IconColor.ERROR, size)
 
 

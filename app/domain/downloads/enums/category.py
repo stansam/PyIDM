@@ -13,4 +13,3 @@ class DownloadCategory(StrEnum):
     AUDIO = "AUDIO"
     IMAGES = "IMAGES"
     OTHER = "OTHER"
-

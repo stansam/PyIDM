@@ -31,4 +31,3 @@ class HttpHeaders:
         new_dict = self.to_dict()
         new_dict[name] = value
         return HttpHeaders(new_dict)
-

@@ -32,4 +32,3 @@ class DownloadSpeed:
         if bps < 1024.0 * 1024.0:
             return f"{bps / 1024.0:.1f} KB/s"
         return f"{bps / (1024.0 * 1024.0):.2f} MB/s"
-

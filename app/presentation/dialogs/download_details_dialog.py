@@ -156,13 +156,17 @@ class DownloadDetailsDialog(QDialog):
         # Action Buttons
         btn_layout = QHBoxLayout()
         open_folder_btn = QPushButton("Open Folder")
-        open_folder_btn.setIcon(self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL))
+        open_folder_btn.setIcon(
+            self.icons.get(IconName.FOLDER_OPEN, IconColor.SECONDARY, IconSize.SMALL)
+        )
         open_folder_btn.clicked.connect(self._open_folder)
         btn_layout.addWidget(open_folder_btn)
 
         if download.final_path.exists():
             open_file_btn = QPushButton("Open File")
-            open_file_btn.setIcon(self.icons.get(IconName.FILE, IconColor.SECONDARY, IconSize.SMALL))
+            open_file_btn.setIcon(
+                self.icons.get(IconName.FILE, IconColor.SECONDARY, IconSize.SMALL)
+            )
             open_file_btn.clicked.connect(self._open_file)
             btn_layout.addWidget(open_file_btn)
 

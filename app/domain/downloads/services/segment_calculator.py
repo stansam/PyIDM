@@ -66,7 +66,10 @@ class SegmentCalculator:
         if existing_by_index:
             # Check if existing segments cover the full range
             sorted_segs = sorted(existing_by_index.values(), key=lambda s: s.segment_index)
-            if sorted_segs[0].byte_range.start == 0 and sorted_segs[-1].byte_range.end == total_size - 1:
+            if (
+                sorted_segs[0].byte_range.start == 0
+                and sorted_segs[-1].byte_range.end == total_size - 1
+            ):
                 # Verify contiguity
                 contiguous = True
                 for i in range(len(sorted_segs) - 1):
@@ -78,7 +81,6 @@ class SegmentCalculator:
 
         # Otherwise, calculate fresh ranges but preserve boundaries of complete segments
         complete_segments = {idx: seg for idx, seg in existing_by_index.items() if seg.is_complete}
-        incomplete_segments = {idx: seg for idx, seg in existing_by_index.items() if not seg.is_complete}
 
         # If we have complete segments covering the start, resume from the first incomplete
         if complete_segments:
@@ -86,24 +88,34 @@ class SegmentCalculator:
             resume_from = last_complete_idx + 1
             if resume_from > max_index:
                 # All existing segments are complete - nothing to do
-                return [seg.byte_range for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)]
+                return [
+                    seg.byte_range
+                    for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)
+                ]
 
             # Calculate remaining size
             remaining_start = complete_segments[last_complete_idx].byte_range.end + 1
             remaining_size = total_size - remaining_start
             if remaining_size <= 0:
-                return [seg.byte_range for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)]
+                return [
+                    seg.byte_range
+                    for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)
+                ]
 
             # Calculate ranges for remaining portion
-            remaining_ranges = SegmentCalculator.calculate(remaining_size, connection_count, min_segment_bytes)
+            remaining_ranges = SegmentCalculator.calculate(
+                remaining_size, connection_count, min_segment_bytes
+            )
             # Offset the ranges
             offset_ranges = [
                 ByteRange(start=r.start + remaining_start, end=r.end + remaining_start)
                 for r in remaining_ranges
             ]
-            complete_ranges = [seg.byte_range for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)]
+            complete_ranges = [
+                seg.byte_range
+                for seg in sorted(complete_segments.values(), key=lambda s: s.segment_index)
+            ]
             return complete_ranges + offset_ranges
 
         # No complete segments - fall back to fresh calculation
         return SegmentCalculator.calculate(total_size, connection_count, min_segment_bytes)
-

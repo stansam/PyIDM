@@ -67,13 +67,16 @@ from fastapi.security import APIKeyHeader
 API_KEY_NAME = "X-PyIDM-Key"
 api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
 
+
 class SecurityValidator:
     def __init__(self, expected_token: str, allowed_port: int) -> None:
         self._expected_token = expected_token
         self._allowed_host = f"127.0.0.1:{allowed_port}"
         self._allowed_localhost = f"localhost:{allowed_port}"
 
-    async def validate_request(self, request: Request, api_key: str | None = Security(api_key_header)) -> None:
+    async def validate_request(
+        self, request: Request, api_key: str | None = Security(api_key_header)
+    ) -> None:
         # 1. Host Header Validation (Anti-DNS Rebinding)
         host = request.headers.get("host")
         if host not in (self._allowed_host, self._allowed_localhost):
@@ -85,7 +88,9 @@ class SecurityValidator:
 
         # 3. Origin Verification for CORS
         origin = request.headers.get("origin")
-        if origin and not (origin.startswith("chrome-extension://") or origin.startswith("moz-extension://")):
+        if origin and not (
+            origin.startswith("chrome-extension://") or origin.startswith("moz-extension://")
+        ):
             raise HTTPException(status_code=403, detail="Forbidden origin")
 ```
 

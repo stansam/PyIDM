@@ -38,4 +38,3 @@ def parse_segment_id(val: str) -> SegmentId:
 def parse_queue_id(val: str) -> QueueId:
     """Parse a UUID string into a QueueId."""
     return QueueId(uuid.UUID(val))
-

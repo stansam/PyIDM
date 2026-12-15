@@ -65,7 +65,9 @@ def _bundle(modules: tuple[str, ...], banner: str) -> str:
     return "\n".join(parts) + "\n"
 
 
-def _write_target(target_dir: Path, manifest_name: str, background: str, content: str, bridge: str) -> None:
+def _write_target(
+    target_dir: Path, manifest_name: str, background: str, content: str, bridge: str
+) -> None:
     target_dir.mkdir(parents=True, exist_ok=True)
     for stale in STALE_OUTPUTS:
         stale_path = target_dir / stale

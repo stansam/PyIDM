@@ -39,4 +39,3 @@ class DownloadUrl:
             host=parsed.netloc,
             path=parsed.path,
         )
-

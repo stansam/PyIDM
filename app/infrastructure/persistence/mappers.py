@@ -84,9 +84,7 @@ class ModelMapper:
             last_modified=model.last_modified,
             content_type=model.content_type,
             error_message=model.error_message,
-            error_category=FailureCategory(model.error_category)
-            if model.error_category
-            else None,
+            error_category=FailureCategory(model.error_category) if model.error_category else None,
             speed_limit_bps=model.speed_limit_bps,
             created_at=datetime.fromtimestamp(model.created_at / 1000.0),
             started_at=datetime.fromtimestamp(model.started_at / 1000.0)
@@ -133,4 +131,3 @@ class ModelMapper:
             if model.completed_at
             else None,
         )
-

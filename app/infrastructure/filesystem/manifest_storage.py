@@ -87,4 +87,3 @@ class JsonManifestStorage:
         path = self.get_manifest_path(download_id)
         if path.exists():
             path.unlink()
-

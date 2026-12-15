@@ -18,4 +18,3 @@ __all__ = [
     "get_browser_status",
     "get_registration_diagnostics",
 ]
-

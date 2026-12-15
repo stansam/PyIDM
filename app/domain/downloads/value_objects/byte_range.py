@@ -30,4 +30,3 @@ class ByteRange:
     def to_range_header(self) -> str:
         """Generate standard RFC 9110 HTTP Range header value."""
         return f"bytes={self.start}-{self.end}"
-

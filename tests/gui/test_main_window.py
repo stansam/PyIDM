@@ -42,7 +42,7 @@ def test_download_table_model_data_and_updates() -> None:
 
     model = DownloadTableModel([download])
     assert model.rowCount() == 1
-    assert model.columnCount() == 7
+    assert model.columnCount() == 8
 
     # File name column
     assert model.data(model.index(0, 0)) == "test.zip"
@@ -50,6 +50,10 @@ def test_download_table_model_data_and_updates() -> None:
     assert model.data(model.index(0, 2)) == "50.0%"
     # Status column
     assert model.data(model.index(0, 5)) == "PENDING"
+    # Type column (new)
+    assert model.data(model.index(0, 6)) == "PROGRESSIVE"
+    # Category column (new)
+    assert model.data(model.index(0, 7)) == "OTHER"
 
     # Test dynamic update
     model.update_progress(str(dl_id), 1_500_000, 2_000_000, 500_000.0, 1.0)
@@ -205,6 +209,7 @@ def test_segmented_progress_delegate(tmp_path: Path) -> None:
     delegate = SegmentedProgressBarDelegate()
     idx = model.index(0, 2)
     from PySide6.QtWidgets import QStyleOptionViewItem
+
     opt = QStyleOptionViewItem()
     size = delegate.sizeHint(opt, idx)
     assert isinstance(size, QSize)

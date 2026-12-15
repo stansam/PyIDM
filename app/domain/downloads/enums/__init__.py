@@ -13,4 +13,3 @@ __all__ = [
     "FailureCategory",
     "DownloadCategory",
 ]
-

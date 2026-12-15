@@ -218,12 +218,9 @@ def discover_installed_chromium_extension_ids(
                         continue
                     path_val = str(entry.get("path", ""))
                     manifest = entry.get("manifest")
-                    name_val = (
-                        str(manifest.get("name", "")) if isinstance(manifest, dict) else ""
-                    )
+                    name_val = str(manifest.get("name", "")) if isinstance(manifest, dict) else ""
                     if (
-                        name_val == EXTENSION_DISPLAY_NAME
-                        or "pyidm" in path_val.lower()
+                        name_val == EXTENSION_DISPLAY_NAME or "pyidm" in path_val.lower()
                     ) and ext_id not in discovered:
                         discovered.append(ext_id)
     return discovered
@@ -324,9 +321,7 @@ def create_host_manifests(
             cmd_line = f'exec "{py_executable}" -u -m app.infrastructure.browser.host_cli "$@"'
 
         launcher_content = (
-            "#!/bin/sh\n"
-            f'export PYTHONPATH="{root_dir}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-            f"{cmd_line}\n"
+            f'#!/bin/sh\nexport PYTHONPATH="{root_dir}${{PYTHONPATH:+:$PYTHONPATH}}"\n{cmd_line}\n'
         )
         launcher_path.write_text(launcher_content, encoding="utf-8")
         launcher_path.chmod(0o755)
@@ -347,9 +342,7 @@ def create_host_manifests(
         "allowed_origins": allowed_origins,
     }
     chromium_path = target_dir / f"{HOST_NAME}_chromium.json"
-    chromium_path.write_text(
-        json.dumps(chromium_manifest, indent=2) + "\n", encoding="utf-8"
-    )
+    chromium_path.write_text(json.dumps(chromium_manifest, indent=2) + "\n", encoding="utf-8")
 
     # 2. Firefox Manifest
     firefox_manifest = {
@@ -362,9 +355,7 @@ def create_host_manifests(
         ],
     }
     firefox_path = target_dir / f"{HOST_NAME}_firefox.json"
-    firefox_path.write_text(
-        json.dumps(firefox_manifest, indent=2) + "\n", encoding="utf-8"
-    )
+    firefox_path.write_text(json.dumps(firefox_manifest, indent=2) + "\n", encoding="utf-8")
 
     return chromium_path, firefox_path
 
@@ -408,9 +399,7 @@ def validate_manifest(manifest_path: Path, browser: str) -> tuple[bool, tuple[st
                 issues.append("Firefox 'allowed_extensions' contains no valid IDs")
             expected_ff_id = get_firefox_extension_id()
             if expected_ff_id not in valid_ids:
-                issues.append(
-                    f"Firefox 'allowed_extensions' missing '{expected_ff_id}'"
-                )
+                issues.append(f"Firefox 'allowed_extensions' missing '{expected_ff_id}'")
         if "allowed_origins" in data:
             issues.append("Firefox manifest must not include 'allowed_origins'")
     else:
@@ -443,9 +432,7 @@ def register_windows_registry(browser: str, manifest_path: Path) -> bool:
     full_key = f"{sub_key}\\{HOST_NAME}"
     try:
         access = winreg.KEY_WRITE | getattr(winreg, "KEY_WOW64_64KEY", 0)
-        with winreg.CreateKeyEx(
-            winreg.HKEY_CURRENT_USER, full_key, 0, access
-        ) as key:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, full_key, 0, access) as key:
             winreg.SetValueEx(
                 key,
                 "",  # (Default) value
@@ -472,9 +459,7 @@ def unregister_windows_registry(browser: str) -> bool:
 
     try:
         access = winreg.KEY_ALL_ACCESS | getattr(winreg, "KEY_WOW64_64KEY", 0)
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, sub_key, 0, access
-        ) as parent_key:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub_key, 0, access) as parent_key:
             winreg.DeleteKey(parent_key, HOST_NAME)
         return True
     except FileNotFoundError:
@@ -506,9 +491,7 @@ def register_all_browsers(
             try:
                 target_dir.mkdir(parents=True, exist_ok=True)
                 target_file = target_dir / f"{HOST_NAME}.json"
-                target_file.write_text(
-                    chromium_path.read_text(encoding="utf-8"), encoding="utf-8"
-                )
+                target_file.write_text(chromium_path.read_text(encoding="utf-8"), encoding="utf-8")
                 results[browser] = True
             except Exception:
                 results[browser] = False
@@ -517,9 +500,7 @@ def register_all_browsers(
         try:
             ff_dir.mkdir(parents=True, exist_ok=True)
             ff_file = ff_dir / f"{HOST_NAME}.json"
-            ff_file.write_text(
-                firefox_path.read_text(encoding="utf-8"), encoding="utf-8"
-            )
+            ff_file.write_text(firefox_path.read_text(encoding="utf-8"), encoding="utf-8")
             results["firefox"] = True
         except Exception:
             results["firefox"] = False
@@ -557,9 +538,7 @@ def get_registration_diagnostics() -> dict[str, BrowserRegistrationDetail]:
         for browser, sub_key in WINDOWS_REGISTRY_PATHS.items():
             full_key = f"{sub_key}\\{HOST_NAME}"
             try:
-                with winreg.OpenKey(
-                    winreg.HKEY_CURRENT_USER, full_key, 0, access
-                ) as key:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, full_key, 0, access) as key:
                     val, _ = winreg.QueryValueEx(key, "")
             except FileNotFoundError:
                 details[browser] = BrowserRegistrationDetail(

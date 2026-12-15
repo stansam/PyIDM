@@ -11,4 +11,3 @@ class SegmentStatus(StrEnum):
     PAUSED = "PAUSED"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
-

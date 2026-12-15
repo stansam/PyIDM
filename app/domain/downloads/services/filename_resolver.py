@@ -63,4 +63,3 @@ class FilenameResolver:
             if unique_name not in existing_filenames:
                 return unique_name
             counter += 1
-

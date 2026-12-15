@@ -121,4 +121,3 @@ class HelpDialog(QDialog):
         button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         button_box.rejected.connect(self.accept)
         main_layout.addWidget(button_box)
-

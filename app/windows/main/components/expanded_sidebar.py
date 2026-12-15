@@ -87,7 +87,9 @@ class ExpandedSidebarWidget(QWidget):
             ("Other", IconName.OTHER_FILE),
         ]
         for label, icon_name in cat_defs:
-            item = QListWidgetItem(self._icons.get(icon_name, IconColor.SECONDARY, IconSize.SIDEBAR), label)
+            item = QListWidgetItem(
+                self._icons.get(icon_name, IconColor.SECONDARY, IconSize.SIDEBAR), label
+            )
             self.cat_list.addItem(item)
             self._cat_item_map.append((item, icon_name))
 
@@ -99,13 +101,13 @@ class ExpandedSidebarWidget(QWidget):
         self.status_box = QWidget()
         status_box_layout = QHBoxLayout(self.status_box)
         status_box_layout.setContentsMargins(6, 4, 6, 4)
-        self.status_box.setStyleSheet(
-            "background-color: #064e3b; border-radius: 4px;"
-        )
+        self.status_box.setStyleSheet("background-color: #064e3b; border-radius: 4px;")
 
         self.badge_icon_label = QLabel()
         self.badge_icon_label.setPixmap(
-            self._icons.get(IconName.ENGINE_ACTIVE, IconColor.SUCCESS, IconSize.SIDEBAR).pixmap(16, 16)
+            self._icons.get(IconName.ENGINE_ACTIVE, IconColor.SUCCESS, IconSize.SIDEBAR).pixmap(
+                16, 16
+            )
         )
         status_box_layout.addWidget(self.badge_icon_label)
 
@@ -127,9 +129,13 @@ class ExpandedSidebarWidget(QWidget):
         """Refresh all sidebar icons when application theme changes."""
         self._icons = icons
         self.item_all.setIcon(icons.get(IconName.ALL_TASKS, IconColor.PRIMARY, IconSize.SIDEBAR))
-        self.item_downloading.setIcon(icons.get(IconName.DOWNLOADING, IconColor.PRIMARY, IconSize.SIDEBAR))
+        self.item_downloading.setIcon(
+            icons.get(IconName.DOWNLOADING, IconColor.PRIMARY, IconSize.SIDEBAR)
+        )
         self.item_waiting.setIcon(icons.get(IconName.WAITING, IconColor.WARNING, IconSize.SIDEBAR))
-        self.item_finished.setIcon(icons.get(IconName.CHECK_COMPLETED, IconColor.SUCCESS, IconSize.SIDEBAR))
+        self.item_finished.setIcon(
+            icons.get(IconName.CHECK_COMPLETED, IconColor.SUCCESS, IconSize.SIDEBAR)
+        )
 
         for cat_item, icon_name in self._cat_item_map:
             cat_item.setIcon(icons.get(icon_name, IconColor.SECONDARY, IconSize.SIDEBAR))
@@ -137,4 +143,3 @@ class ExpandedSidebarWidget(QWidget):
         self.badge_icon_label.setPixmap(
             icons.get(IconName.ENGINE_ACTIVE, IconColor.SUCCESS, IconSize.SIDEBAR).pixmap(16, 16)
         )
-

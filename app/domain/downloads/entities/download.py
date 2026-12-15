@@ -108,4 +108,3 @@ class Download:
             speed=DownloadSpeed(current_speed_bps),
             eta_seconds=eta,
         )
-

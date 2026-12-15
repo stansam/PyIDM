@@ -20,4 +20,3 @@ __all__ = [
     "QtAwesomeProvider",
     "get_icon_manager",
 ]
-

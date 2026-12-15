@@ -97,4 +97,3 @@ def test_sqlite_persistence_crud(tmp_path: Path) -> None:
     assert dl_repo.get_by_id(dl_id) is None
     # Verify segments cascade deleted
     assert len(seg_repo.get_by_download_id(dl_id)) == 0
-

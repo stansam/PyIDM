@@ -48,7 +48,11 @@ class SegmentWorker:
         assert self.segment.temp_file_path is not None
         self.segment.temp_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        mode = "r+b" if self.segment.temp_file_path.exists() and self.segment.downloaded_bytes > 0 else "wb"
+        mode = (
+            "r+b"
+            if self.segment.temp_file_path.exists() and self.segment.downloaded_bytes > 0
+            else "wb"
+        )
         start_offset = self.segment.current_offset
         end_offset = self.segment.byte_range.end
 
@@ -111,4 +115,3 @@ class SegmentWorker:
                 mode = "r+b"  # Subsequent attempts always append
 
         return self.segment.is_complete
-

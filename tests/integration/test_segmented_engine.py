@@ -99,4 +99,3 @@ def test_segmented_download_and_assembly(tmp_path: Path) -> None:
         http_client.close()
     finally:
         server.stop()
-

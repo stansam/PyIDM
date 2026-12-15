@@ -29,4 +29,3 @@ class RetryPolicy:
             delay = delay * (0.5 + random.random() * 0.5)
 
         return delay
-

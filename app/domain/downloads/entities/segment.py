@@ -55,4 +55,3 @@ class DownloadSegment:
 
     def mark_failed(self) -> None:
         self.status = SegmentStatus.FAILED
-

@@ -60,4 +60,3 @@ class SegmentRepository(Protocol):
     def delete_by_download_id(self, download_id: DownloadId) -> None:
         """Purge all segments associated with a parent download."""
         ...
-

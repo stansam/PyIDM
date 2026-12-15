@@ -46,4 +46,3 @@ class FileOpenService:
         clipboard = QGuiApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(url)
-

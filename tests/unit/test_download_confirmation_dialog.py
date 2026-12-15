@@ -33,21 +33,23 @@ def test_confirmation_dialog_preserves_extension_on_rename(tmp_path: Path) -> No
 
     # 1. User renames the file stem without extension
     dialog.filename_stem_edit.setText("My Custom Holiday Movie")
-    url, filename, dest, _conns = dialog.get_result()
+    url, filename, dest, _conns, _category, _metadata = dialog.get_result()
     assert filename == "My Custom Holiday Movie.mp4"
     assert dest == tmp_path
     assert url == "https://example.com/video/sample.mp4"
 
     # 2. User types the extension into the stem field by habit
     dialog.filename_stem_edit.setText("Another Video.mp4")
-    _url, filename2, _dest, _conns = dialog.get_result()
+    _url, filename2, _dest, _conns, _category, _metadata = dialog.get_result()
     assert filename2 == "Another Video.mp4"
 
-    # 3. User switches extension in combobox to .mkv
+    # 3. Extension combobox is locked (disabled) - container is authoritative from metadata
+    # User cannot change the extension; it remains .mp4
     dialog.filename_stem_edit.setText("Vacation Clip")
+    # ext_combo is disabled, so this has no effect
     dialog.ext_combo.setCurrentText(".mkv")
-    _url, filename3, _dest, _conns = dialog.get_result()
-    assert filename3 == "Vacation Clip.mkv"
+    _url, filename3, _dest, _conns, _category, _metadata = dialog.get_result()
+    assert filename3 == "Vacation Clip.mp4"  # Extension remains locked to .mp4
 
     # Clean up widget
     dialog.close()
@@ -63,7 +65,7 @@ def test_confirmation_dialog_sanitizes_hls_manifest_extension(tmp_path: Path) ->
     )
 
     dialog.filename_stem_edit.setText("Web Stream Capture")
-    _url, filename, _dest, _conns = dialog.get_result()
+    _url, filename, _dest, _conns, _category, _metadata = dialog.get_result()
     assert filename == "Web Stream Capture.mp4"
 
     dialog.close()

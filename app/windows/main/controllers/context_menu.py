@@ -45,7 +45,11 @@ class TableContextMenuController:
 
         menu = QMenu(parent)
 
-        if download.status in (DownloadStatus.PAUSED, DownloadStatus.PENDING, DownloadStatus.FAILED):
+        if download.status in (
+            DownloadStatus.PAUSED,
+            DownloadStatus.PENDING,
+            DownloadStatus.FAILED,
+        ):
             menu.addAction(
                 icons.get(IconName.RESUME, IconColor.PRIMARY, IconSize.COMPACT),
                 "Resume",
@@ -113,4 +117,3 @@ class TableContextMenuController:
         )
 
         menu.exec(pos)
-

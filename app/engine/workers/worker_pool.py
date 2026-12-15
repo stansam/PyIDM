@@ -31,4 +31,3 @@ class WorkerPool:
     def shutdown(self, wait: bool = True) -> None:
         """Shutdown worker pool executor."""
         self._executor.shutdown(wait=wait, cancel_futures=True)
-
