@@ -1,0 +1,50 @@
+# Pyrefly configuration for PyIDM project
+# https://pyrefly.org/docs/configuration
+
+[tool.pyrefly]
+# Project root
+project_root = "."
+
+# Source directories to check
+src = ["app", "tests"]
+
+# Python version target
+python_version = "3.11"
+
+# Type checking strictness
+strict = true
+
+# Ignore missing imports for specific modules
+ignore_missing_imports = [
+    "qtawesome.*",
+    "PySide6.*",
+    "sqlalchemy.*",
+    "pydantic.*",
+    "fastapi.*",
+    "uvicorn.*",
+    "httpx.*",
+]
+
+# Exclude patterns
+exclude = [
+    "**/__pycache__/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/build/**",
+    "**/dist/**",
+    "**/*.pyc",
+    "browser_extensions/**",
+    "packaging/**",
+    "docs/**",
+    "temp/**",
+]
+
+# Report settings
+report_unused_ignores = true
+report_unused_excludes = true
+
+# Error codes to ignore (if needed)
+# ignore_error_codes = []
+
+# Enable experimental features
+# experimental = false

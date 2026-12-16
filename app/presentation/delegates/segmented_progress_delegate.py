@@ -31,7 +31,7 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         index: QModelIndex | QPersistentModelIndex,
     ) -> None:
         """Paint custom progress bar when rendering the Progress column."""
-        opt: QStyleOptionViewItem = option
+        opt = option  # type: QStyleOptionViewItem
 
         data_obj = index.data(Qt.ItemDataRole.UserRole)
         if not isinstance(data_obj, Download):
@@ -47,17 +47,17 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         # Draw selection background if selected
-        if opt.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(opt.rect, opt.palette.highlight())
+        if opt.state & QStyle.StateFlag.State_Selected:  # type: ignore[operator]
+            painter.fillRect(opt.rect, opt.palette.highlight())  # type: ignore[attr-defined]
 
         # Inner bar bounds with margins
         margin_x = 8
         margin_y = 6
         bar_rect = QRect(
-            opt.rect.x() + margin_x,
-            opt.rect.y() + margin_y,
-            max(0, opt.rect.width() - (margin_x * 2)),
-            max(0, opt.rect.height() - (margin_y * 2)),
+            opt.rect.x() + margin_x,  # type: ignore[attr-defined]
+            opt.rect.y() + margin_y,  # type: ignore[attr-defined]
+            max(0, opt.rect.width() - (margin_x * 2)),  # type: ignore[attr-defined]
+            max(0, opt.rect.height() - (margin_y * 2)),  # type: ignore[attr-defined]
         )
 
         radius = 4
@@ -102,7 +102,7 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
             else "--"
         )
         painter.setPen(self.TEXT_COLOR)
-        font = QFont(opt.font)
+        font = QFont(opt.font) if isinstance(opt.font, QFont) else QFont()
         font.setPointSize(max(8, font.pointSize() - 1))
         font.setBold(True)
         painter.setFont(font)

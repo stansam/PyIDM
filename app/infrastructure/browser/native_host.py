@@ -393,7 +393,7 @@ class NativeMessagingHost:
         fallback_filename: str,
     ) -> dict[str, object]:
         try:
-            parsed_body: object = resp.json()
+            parsed_body = resp.json()
         except Exception:
             parsed_body = {}
         resp_json: dict[str, object] = parsed_body if isinstance(parsed_body, dict) else {}
