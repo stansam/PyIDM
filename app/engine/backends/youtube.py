@@ -59,7 +59,9 @@ class YouTubeBackend(DownloadBackend):
                         ),
                     )
 
-        with tempfile.TemporaryDirectory(dir=download.final_path.parent) as tmp_dir:
+        with tempfile.TemporaryDirectory(
+            dir=download.final_path.parent, ignore_cleanup_errors=True
+        ) as tmp_dir:
             outtmpl = str(Path(tmp_dir) / "%(id)s.%(ext)s")
             ydl_opts: dict[str, Any] = {
                 "outtmpl": outtmpl,
@@ -70,8 +72,13 @@ class YouTubeBackend(DownloadBackend):
                 "progress_hooks": [_progress_hook],
             }
 
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([download.url.raw])
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([download.url.raw])
+            except RuntimeError as exc:
+                if cancel_event.is_set() or "cancelled" in str(exc).lower():
+                    return False
+                raise
 
             if cancel_event.is_set():
                 return False

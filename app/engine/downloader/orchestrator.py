@@ -344,6 +344,8 @@ class DownloadOrchestrator:
             return True
 
         except Exception as ex:
+            if self.cancel_event.is_set() or self.download.status == DownloadStatus.CANCELLED:
+                return False
             cat = ErrorClassifier.classify(ex)
             self.download.mark_failed(str(ex), cat)
             self.download_repo.save(self.download)
