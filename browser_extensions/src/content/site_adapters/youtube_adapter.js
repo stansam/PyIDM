@@ -174,6 +174,21 @@
           verified: true,
         });
       }
+      if (out.length === 0 && !drmWide) {
+        out.push({
+          playerId,
+          url: loc.href,
+          mediaType: "YOUTUBE",
+          resourceType: "combined",
+          container: "mp4",
+          qualityHint: "Best Available",
+          title,
+          isLive,
+          isDrm: false,
+          verified: true,
+          variant: { kind: "youtube-page", video_id: videoId },
+        });
+      }
       return out;
     },
   };

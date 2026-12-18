@@ -3876,6 +3876,21 @@
           verified: true,
         });
       }
+      if (out.length === 0 && !drmWide) {
+        out.push({
+          playerId,
+          url: loc.href,
+          mediaType: "YOUTUBE",
+          resourceType: "combined",
+          container: "mp4",
+          qualityHint: "Best Available",
+          title,
+          isLive,
+          isDrm: false,
+          verified: true,
+          variant: { kind: "youtube-page", video_id: videoId },
+        });
+      }
       return out;
     },
   };
@@ -4051,7 +4066,7 @@
     UNSUPPORTED: "unsupported",
     ERROR: "error",
   });
-  const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH"]);
+  const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH", "YOUTUBE"]);
 
   function createDownloadSvgIcon(doc) {
     const svgNS = "http://www.w3.org/2000/svg";

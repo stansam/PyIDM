@@ -69,3 +69,21 @@ def test_confirmation_dialog_sanitizes_hls_manifest_extension(tmp_path: Path) ->
     assert filename == "Web Stream Capture.mp4"
 
     dialog.close()
+
+
+
+def test_confirmation_dialog_preserves_filename_when_extension_is_empty(qtbot, tmp_path):
+    from app.presentation.dialogs.download_confirmation_dialog import DownloadConfirmationDialog
+
+    dialog = DownloadConfirmationDialog(
+        url="https://example.com/stream",
+        suggested_filename="my_video",
+        default_dir=tmp_path,
+    )
+    qtbot.addWidget(dialog)
+    dialog.filename_stem_edit.setText("my_video")
+    dialog.ext_combo.setEditable(True)
+    dialog.ext_combo.setCurrentText("")
+    _, final_filename, _, _, _, _ = dialog.get_result()
+    assert final_filename == "my_video"
+    dialog.close()

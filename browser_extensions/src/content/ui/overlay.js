@@ -36,7 +36,7 @@
     UNSUPPORTED: "unsupported",
     ERROR: "error",
   });
-  const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH"]);
+  const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH", "YOUTUBE"]);
 
   function createDownloadSvgIcon(doc) {
     const svgNS = "http://www.w3.org/2000/svg";

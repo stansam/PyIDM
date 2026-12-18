@@ -18,7 +18,9 @@ from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.segment_calculator import SegmentCalculator
 from app.domain.downloads.value_objects.ids import create_segment_id
 from app.engine.assembly.file_assembler import FileAssembler
+from app.engine.backends.factory import DownloadBackendFactory
 from app.engine.monitoring.progress_aggregator import ProgressAggregator
+from app.engine.validation.download_validator import DownloadValidator
 from app.engine.monitoring.token_bucket import TokenBucket
 from app.engine.retry.retry_coordinator import ErrorClassifier, RetryCoordinator
 from app.engine.workers.segment_worker import SegmentWorker
@@ -80,6 +82,48 @@ class DownloadOrchestrator:
     def run(self) -> bool:
         """Execute the download to completion. Returns True if completed."""
         try:
+            backend = DownloadBackendFactory.select(self.download)
+            if backend is not None:
+                self.download.status = DownloadStatus.DOWNLOADING
+                self.download.started_at = self.download.started_at or datetime.now(UTC)
+                self.download_repo.save(self.download)
+                if self.progress_reporter:
+                    self.progress_reporter.report_status_change(
+                        self.download.id, DownloadStatus.DOWNLOADING
+                    )
+
+                ok = backend.execute(
+                    self.download, self.cancel_event, self.progress_reporter
+                )
+                if not ok or self.cancel_event.is_set():
+                    self.download.status = DownloadStatus.CANCELLED
+                    self.download_repo.save(self.download)
+                    if self.progress_reporter:
+                        self.progress_reporter.report_status_change(
+                            self.download.id, DownloadStatus.CANCELLED
+                        )
+                    return False
+
+                validation = DownloadValidator.validate(
+                    self.download, self.download.final_path
+                )
+                if not validation.ok:
+                    raise RuntimeError(validation.reason)
+
+                self.download.status = DownloadStatus.COMPLETED
+                self.download.completed_at = datetime.now(UTC)
+                if self.download.final_path.exists():
+                    self.download.downloaded_bytes = self.download.final_path.stat().st_size
+                    if self.download.total_size <= 0:
+                        self.download.total_size = self.download.downloaded_bytes
+                self.download_repo.save(self.download)
+                self._progress_aggregator.force_emit()
+                if self.progress_reporter:
+                    self.progress_reporter.report_status_change(
+                        self.download.id, DownloadStatus.COMPLETED
+                    )
+                return True
+
             # 1. Inspect resource if total size is unknown
             if self.download.total_size <= 0:
                 self.download.status = DownloadStatus.INSPECTING
@@ -272,6 +316,12 @@ class DownloadOrchestrator:
                 final_destination=self.download.final_path,
                 expected_total_size=self.download.total_size,
             )
+
+            validation = DownloadValidator.validate(
+                self.download, self.download.final_path
+            )
+            if not validation.ok:
+                raise RuntimeError(validation.reason)
 
             # 7. Mark COMPLETED
             self.download.status = DownloadStatus.COMPLETED

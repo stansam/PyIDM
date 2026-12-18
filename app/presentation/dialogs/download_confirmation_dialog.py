@@ -405,6 +405,7 @@ class DownloadConfirmationDialog(QDialog):
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
         if self._probe_thread is not None and self._probe_thread.isRunning():
+            self._probe_thread.requestInterruption()
             self._probe_thread.quit()
             self._probe_thread.wait(2000)
         super().closeEvent(event)  # type: ignore[arg-type]
