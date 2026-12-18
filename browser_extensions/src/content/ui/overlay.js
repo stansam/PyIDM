@@ -26,11 +26,15 @@
     ACCEPTED: "accepted",
     FAILED: "failed",
   });
-  const DISCOVERY = Object.freeze({ 
-    WAITING: "waiting", 
-    READY: "ready", 
+  const DISCOVERY = Object.freeze({
+    IDLE: "idle",
+    SCANNING: "scanning",
+    PARTIAL: "partial",
+    COMPLETE: "complete",
+    WAITING: "waiting",
+    READY: "ready",
     UNSUPPORTED: "unsupported",
-    DISCOVERING: "discovering" // S7B: New state
+    ERROR: "error",
   });
   const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH"]);
 
@@ -324,23 +328,27 @@
 
       const d = this.discovery.state;
       const showUnsupported = d === DISCOVERY.UNSUPPORTED && count === 0;
-      const showWaiting = (d === DISCOVERY.WAITING || d === DISCOVERY.DISCOVERING) && count === 0;
-      
-      this.pillBtn.classList.toggle("unsupported", showUnsupported);
-      this.pillBtn.classList.toggle("waiting", showWaiting);
-      
-      // S2C: Disable pill if zero downloadable options.
-      this.pillBtn.disabled = showUnsupported || showWaiting;
-      
+      const showError = d === DISCOVERY.ERROR && count === 0;
+      const showScanning = (d === DISCOVERY.SCANNING || d === DISCOVERY.PARTIAL) && count === 0;
+      const showWaiting = (d === DISCOVERY.WAITING || d === DISCOVERY.IDLE) && count === 0;
+
+      this.pillBtn.classList.toggle("unsupported", showUnsupported || showError);
+      this.pillBtn.classList.toggle("waiting", showWaiting || showScanning);
+
+      // Keep the pill interactive so users can open the explanatory menu or trigger a rescan.
+      this.pillBtn.disabled = false;
+
       if (showUnsupported) {
         this.labelEl.textContent = this.unsupportedLabel;
-      } else if (showWaiting) {
-        this.labelEl.textContent = d === DISCOVERY.DISCOVERING ? "Discovering…" : this.defaultLabel;
+      } else if (showError) {
+        this.labelEl.textContent = "Discovery error";
+      } else if (showScanning) {
+        this.labelEl.textContent = "Scanning…";
       } else {
         this.labelEl.textContent = this.defaultLabel;
       }
-      
-      this.pillBtn.title = showUnsupported || showWaiting ? this.discovery.reason || "" : "";
+
+      this.pillBtn.title = showUnsupported || showWaiting || showScanning || showError ? this.discovery.reason || "" : "";
     }
 
     _statusRow(title, detail) {
@@ -368,11 +376,17 @@
       }
 
       if (this.options.length === 0) {
-        this.optionsContainer.replaceChildren(
-          this.discovery.state === DISCOVERY.UNSUPPORTED
-            ? this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.")
-            : this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.")
-        );
+        let row;
+        if (this.discovery.state === DISCOVERY.UNSUPPORTED) {
+          row = this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.");
+        } else if (this.discovery.state === DISCOVERY.ERROR) {
+          row = this._statusRow("Discovery error", this.discovery.reason || "Media discovery encountered an error.");
+        } else if (this.discovery.state === DISCOVERY.SCANNING) {
+          row = this._statusRow("Scanning for media…", this.discovery.reason || "Checking page and network streams.");
+        } else {
+          row = this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.");
+        }
+        this.optionsContainer.replaceChildren(row);
         return;
       }
 
@@ -474,7 +488,8 @@
       if (this.onBeforeToggle) this.onBeforeToggle(this);
 
       const downloadable = this._downloadable();
-      if (this.options.length === 1 && downloadable.length === 1) {
+      const isSettled = this.discovery.state !== DISCOVERY.SCANNING && this.discovery.state !== DISCOVERY.PARTIAL;
+      if (downloadable.length === 1 && isSettled) {
         const single = downloadable[0];
         if (this._inFlight.has(single.id)) return;
         this.closeMenu();

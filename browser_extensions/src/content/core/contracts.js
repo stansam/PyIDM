@@ -93,7 +93,16 @@
     SITE_ADAPTER: "site-adapter",
   });
   const STREAM_TYPES = Object.freeze({ PROGRESSIVE: "PROGRESSIVE", HLS: "HLS", DASH: "DASH" });
-  const DISCOVERY_STATES = Object.freeze({ WAITING: "waiting", READY: "ready", UNSUPPORTED: "unsupported" });
+  const DISCOVERY_STATES = Object.freeze({
+    IDLE: "idle",
+    SCANNING: "scanning",
+    PARTIAL: "partial",
+    COMPLETE: "complete",
+    WAITING: "waiting",
+    READY: "ready",
+    UNSUPPORTED: "unsupported",
+    ERROR: "error",
+  });
 
   const RESOURCE_SET = new Set(Object.values(RESOURCE_TYPES));
   const METHOD_SET = new Set(Object.values(DISCOVERY_METHODS));

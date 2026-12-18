@@ -18,6 +18,7 @@
   class NetworkExtractor extends C.BaseExtractor {
     constructor() {
       super("network");
+      this._cache = new Map(); // url -> observation
     }
 
     start(ctx) {
@@ -30,6 +31,7 @@
           if (message.action === "MEDIA_OBSERVED" && message.observation) {
             this._ingest([message.observation]);
           } else if (message.action === "FRAME_MEDIA_CLEARED") {
+            this._cache.clear();
             this.ctx && this.ctx.retract("default");
           }
         })
@@ -37,6 +39,7 @@
       this.own(
         ctx.on("navigate", () => {
           // SPA navigation: everything seen so far belongs to the previous "page".
+          this._cache.clear();
           if (this.ctx) this.ctx.retract("default");
         })
       );
@@ -57,9 +60,12 @@
 
     _ingest(observations) {
       if (!this.ctx) return;
-      const candidates = [];
       for (const o of observations) {
         if (!o || typeof o.url !== "string") continue;
+        this._cache.set(o.url, o);
+      }
+      const candidates = [];
+      for (const o of this._cache.values()) {
         const mime = U.normalizeMime(o.mimeType || "");
         const isManifest = o.kind === "manifest";
         candidates.push({

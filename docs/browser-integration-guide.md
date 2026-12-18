@@ -285,3 +285,12 @@ PyIDM Native Messaging Registration Status:
 2. Locate **PyIDM Integration** and click the **"service worker"** link (or inspect background script in Firefox).
 3. The DevTools console will display captured media URLs and Native Messaging message exchanges in real time.
 
+
+
+## Node 1: Discovery Lifecycle & MV3 Caching
+
+- **Discovery States (`contracts.js`)**: `idle`, `scanning`, `partial`, `complete`, `waiting`, `ready`, `unsupported`, `error`.
+  - `DiscoveryCoordinator.requestScan()` tracks active async/sync scans with a sequence guard (`_scanSeq`) and transitions between `scanning` / `partial` and `ready` / `error`.
+- **Single-Option Dispatch (`overlay.js`)**: Direct dispatch occurs only when `downloadable.length === 1` and discovery is settled (not `scanning` or `partial`). Otherwise, the menu opens immediately and updates incrementally.
+- **Interactive Status Menus (`overlay.js`)**: The overlay pill remains enabled in `unsupported`, `waiting`, `scanning`, and `error` states so users can open the menu to view explanatory status rows.
+- **MV3 Hybrid Caching (`sniffer.js`, `network_extractor.js`)**: `sniffer.js` persists `frameMediaMap` to `chrome.storage.session` (debounced, 30-minute TTL, invalidated on navigation/tab close) and restores on service worker wake-up; `NetworkExtractor` maintains a per-frame in-memory cache cleared on `navigate` and `FRAME_MEDIA_CLEARED`.

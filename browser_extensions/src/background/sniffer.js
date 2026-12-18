@@ -20,9 +20,60 @@ const MANIFEST_MIMES = ["application/x-mpegurl", "application/vnd.apple.mpegurl"
 const MIN_VIDEO_BYTES = 1000000;
 const MIN_AUDIO_BYTES = 200000;
 const MAX_PER_FRAME = 40;
+const SESSION_STORAGE_KEY = "pyidm:frameMediaMap";
+const OBSERVATION_TTL_MS = 30 * 60 * 1000;
 
 // tabId -> Map<frameId, Array<Observation>>
 const frameMediaMap = new Map();
+let _persistTimer = null;
+
+function _hasSessionStorage() {
+  return typeof chrome !== "undefined" && chrome.storage && chrome.storage.session;
+}
+
+function _schedulePersistSession() {
+  if (!_hasSessionStorage()) return;
+  if (_persistTimer) return;
+  _persistTimer = setTimeout(() => {
+    _persistTimer = null;
+    try {
+      const serialized = {};
+      const cutoff = Date.now() - OBSERVATION_TTL_MS;
+      for (const [tabId, frames] of frameMediaMap.entries()) {
+        const tabObj = {};
+        for (const [frameId, list] of frames.entries()) {
+          const valid = list.filter((o) => !o.observedAt || o.observedAt >= cutoff);
+          if (valid.length) tabObj[String(frameId)] = valid;
+        }
+        if (Object.keys(tabObj).length) serialized[String(tabId)] = tabObj;
+      }
+      chrome.storage.session.set({ [SESSION_STORAGE_KEY]: serialized }).catch(() => {});
+    } catch (_err) {}
+  }, 250);
+}
+
+async function restoreSession() {
+  if (!_hasSessionStorage()) return;
+  try {
+    const data = await chrome.storage.session.get(SESSION_STORAGE_KEY);
+    const serialized = data && data[SESSION_STORAGE_KEY];
+    if (!serialized || typeof serialized !== "object") return;
+    const cutoff = Date.now() - OBSERVATION_TTL_MS;
+    for (const [tabKey, tabObj] of Object.entries(serialized)) {
+      const tabId = Number(tabKey);
+      if (!Number.isInteger(tabId) || !tabObj || typeof tabObj !== "object") continue;
+      for (const [frameKey, list] of Object.entries(tabObj)) {
+        const frameId = Number(frameKey);
+        if (!Number.isInteger(frameId) || !Array.isArray(list)) continue;
+        for (const obs of list) {
+          if (obs && obs.url && (!obs.observedAt || obs.observedAt >= cutoff)) {
+            recordObservation(tabId, frameId, obs, { skipPersist: true });
+          }
+        }
+      }
+    }
+  } catch (_err) {}
+}
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "";
@@ -39,20 +90,22 @@ function formatBytes(bytes) {
 
 function getFrameMedia(tabId, frameId) {
   const frames = frameMediaMap.get(tabId);
-  return (frames && frames.get(frameId)) || [];
+  const list = (frames && frames.get(frameId)) || [];
+  const cutoff = Date.now() - OBSERVATION_TTL_MS;
+  return list.filter((o) => !o.observedAt || o.observedAt >= cutoff);
 }
 
 function clearTabMedia(tabId) {
-  frameMediaMap.delete(tabId);
+  if (frameMediaMap.delete(tabId)) _schedulePersistSession();
 }
 
 function clearFrameMedia(tabId, frameId) {
   const frames = frameMediaMap.get(tabId);
-  if (frames) frames.delete(frameId);
+  if (frames && frames.delete(frameId)) _schedulePersistSession();
 }
 
 /** @returns {{observation:Object, isNew:boolean}|null} */
-function recordObservation(tabId, frameId, observation) {
+function recordObservation(tabId, frameId, observation, { skipPersist = false } = {}) {
   if (!frameMediaMap.has(tabId)) frameMediaMap.set(tabId, new Map());
   const frames = frameMediaMap.get(tabId);
   if (!frames.has(frameId)) frames.set(frameId, []);
@@ -74,10 +127,12 @@ function recordObservation(tabId, frameId, observation) {
       existing.mediaType = observation.mediaType;
       changed = true;
     }
+    if (changed && !skipPersist) _schedulePersistSession();
     return changed ? { observation: existing, isNew: false } : null;
   }
   if (list.length >= MAX_PER_FRAME) list.shift();
   list.push(observation);
+  if (!skipPersist) _schedulePersistSession();
   return { observation, isNew: true };
 }
 
@@ -200,4 +255,5 @@ function initStreamSniffer(onObservation) {
   );
 
   chrome.tabs.onRemoved.addListener((tabId) => clearTabMedia(tabId));
+  restoreSession();
 }

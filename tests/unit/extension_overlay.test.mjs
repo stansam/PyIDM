@@ -696,3 +696,60 @@ test("createPyIDM bootstrap wires coordinator, overlayManager, and iframe page U
 
   app.stop();
 });
+
+test("Overlay stays interactive in unsupported, waiting, scanning, and error states", () => {
+  const { doc, win } = createFakeEnvironment();
+  const video = doc.createElement("video");
+  doc.body.appendChild(video);
+
+  const overlay = new PyIDM.PyIDMVideoOverlay(video, async () => ({ ok: true }), { document: doc, window: win });
+
+  for (const [state, reason, expectedRowTitle] of [
+    ["unsupported", "DRM protected", "Not downloadable"],
+    ["waiting", "Play the media", "Waiting for media…"],
+    ["scanning", "Checking network", "Scanning for media…"],
+    ["error", "Extractor failed", "Discovery error"],
+  ]) {
+    overlay.setOptions([], { state, reason });
+    assert.equal(overlay.pillBtn.disabled, false, `pill should remain enabled in ${state} state`);
+    overlay.handlePillClick();
+    assert.equal(overlay.isMenuOpen, true, `menu should open in ${state} state`);
+    assert.match(overlay.optionsContainer.textContent, new RegExp(expectedRowTitle));
+    overlay.closeMenu();
+  }
+
+  overlay.destroy();
+});
+
+test("Overlay dispatches single downloadable option only when discovery is settled", () => {
+  const { doc, win } = createFakeEnvironment();
+  const video = doc.createElement("video");
+  doc.body.appendChild(video);
+
+  const dispatched = [];
+  const overlay = new PyIDM.PyIDMVideoOverlay(
+    video,
+    async (opt) => {
+      dispatched.push(opt.id);
+      return { ok: true };
+    },
+    { document: doc, window: win }
+  );
+
+  const opt = makeOption({ id: "opt-single" });
+  const drmOpt = makeOption({ id: "opt-drm", isDrm: true });
+
+  // While scanning/partial, clicking pill opens menu instead of premature dispatch
+  overlay.setOptions([opt], { state: "partial", reason: "Scanning..." });
+  overlay.handlePillClick();
+  assert.equal(dispatched.length, 0);
+  assert.equal(overlay.isMenuOpen, true);
+  overlay.closeMenu();
+
+  // When settled (ready) and 1 downloadable option exists (even alongside a DRM option), dispatch directly
+  overlay.setOptions([opt, drmOpt], { state: "ready", reason: "" });
+  overlay.handlePillClick();
+  assert.deepEqual(dispatched, ["opt-single"]);
+
+  overlay.destroy();
+});

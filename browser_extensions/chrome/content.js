@@ -394,7 +394,16 @@
     SITE_ADAPTER: "site-adapter",
   });
   const STREAM_TYPES = Object.freeze({ PROGRESSIVE: "PROGRESSIVE", HLS: "HLS", DASH: "DASH" });
-  const DISCOVERY_STATES = Object.freeze({ WAITING: "waiting", READY: "ready", UNSUPPORTED: "unsupported" });
+  const DISCOVERY_STATES = Object.freeze({
+    IDLE: "idle",
+    SCANNING: "scanning",
+    PARTIAL: "partial",
+    COMPLETE: "complete",
+    WAITING: "waiting",
+    READY: "ready",
+    UNSUPPORTED: "unsupported",
+    ERROR: "error",
+  });
 
   const RESOURCE_SET = new Set(Object.values(RESOURCE_TYPES));
   const METHOD_SET = new Set(Object.values(DISCOVERY_METHODS));
@@ -2013,6 +2022,8 @@
       this._publishTimer = null;
       this._graceTimers = new Map();
       this._lastScanAt = 0;
+      this._scanSeq = 0;
+      this._activeScans = 0;
       this._navCutoff = 0;
       this._frame = { frameId: -1, parentFrameId: -1, isTop: this._computeIsTop(), tabTitle: "", tabUrl: "" };
       this._running = false;
@@ -2232,13 +2243,27 @@
     // ---------------------------------------------------------------- public controls
 
     requestScan(reason = "manual", { force = false } = {}) {
-      if (!this._running) return;
+      if (!this._running) return Promise.resolve();
       const t = this.now();
-      if (!force && t - this._lastScanAt < this.config.scanCooldownMs) return;
+      if (!force && t - this._lastScanAt < this.config.scanCooldownMs) return Promise.resolve();
       this._lastScanAt = t;
+      const seq = ++this._scanSeq;
+      this._activeScans += 1;
+      this._schedulePublish();
+
+      const pending = [];
       for (const [id, entry] of this._extractors) {
-        if (entry.state === "running") this._guard(id, "scan", () => entry.extractor.scan(reason));
+        if (entry.state === "running") {
+          const res = this._guard(id, "scan", () => entry.extractor.scan(reason));
+          if (res && typeof res.then === "function") pending.push(res);
+        }
       }
+      return Promise.allSettled(pending).then(() => {
+        if (this._activeScans > 0) this._activeScans -= 1;
+        if (seq === this._scanSeq && this._running) {
+          this._schedulePublish();
+        }
+      });
     }
 
     notifyNavigation(url) {
@@ -2482,6 +2507,17 @@
       return pool.slice().sort((a, b) => score(b) - score(a))[0];
     }
 
+    _hasRecentExtractorErrors() {
+      let hasError = false;
+      for (const entry of this._extractors.values()) {
+        if (entry.errors && entry.errors.length > 0) {
+          hasError = true;
+          break;
+        }
+      }
+      return hasError;
+    }
+
     _statusFor(player, options, info) {
       const S = C.DISCOVERY_STATES;
       if (!info.eligible) {
@@ -2489,8 +2525,12 @@
       }
 
       const downloadable = options.filter((o) => !o.isDrm);
+      const isScanning = this._activeScans > 0;
       if (downloadable.length) {
         this._clearGraceTimer(player.id);
+        if (isScanning) {
+          return { state: S.PARTIAL, reason: "Scanning for additional formats…" };
+        }
         return { state: S.READY, reason: "" };
       }
 
@@ -2499,6 +2539,14 @@
       }
       if (player.signals.drm) {
         return { state: S.UNSUPPORTED, reason: "This media uses encrypted (DRM) playback and can't be downloaded." };
+      }
+
+      if (isScanning) {
+        return { state: S.SCANNING, reason: "Scanning page and network for media…" };
+      }
+
+      if (this._hasRecentExtractorErrors() && options.length === 0) {
+        return { state: S.ERROR, reason: "Media discovery encountered an error. Click to retry." };
       }
 
       if (player.usesBlob && player.startedPlayingAt) {
@@ -2791,6 +2839,7 @@
   class NetworkExtractor extends C.BaseExtractor {
     constructor() {
       super("network");
+      this._cache = new Map(); // url -> observation
     }
 
     start(ctx) {
@@ -2803,6 +2852,7 @@
           if (message.action === "MEDIA_OBSERVED" && message.observation) {
             this._ingest([message.observation]);
           } else if (message.action === "FRAME_MEDIA_CLEARED") {
+            this._cache.clear();
             this.ctx && this.ctx.retract("default");
           }
         })
@@ -2810,6 +2860,7 @@
       this.own(
         ctx.on("navigate", () => {
           // SPA navigation: everything seen so far belongs to the previous "page".
+          this._cache.clear();
           if (this.ctx) this.ctx.retract("default");
         })
       );
@@ -2830,9 +2881,12 @@
 
     _ingest(observations) {
       if (!this.ctx) return;
-      const candidates = [];
       for (const o of observations) {
         if (!o || typeof o.url !== "string") continue;
+        this._cache.set(o.url, o);
+      }
+      const candidates = [];
+      for (const o of this._cache.values()) {
         const mime = U.normalizeMime(o.mimeType || "");
         const isManifest = o.kind === "manifest";
         candidates.push({
@@ -3987,11 +4041,15 @@
     ACCEPTED: "accepted",
     FAILED: "failed",
   });
-  const DISCOVERY = Object.freeze({ 
-    WAITING: "waiting", 
-    READY: "ready", 
+  const DISCOVERY = Object.freeze({
+    IDLE: "idle",
+    SCANNING: "scanning",
+    PARTIAL: "partial",
+    COMPLETE: "complete",
+    WAITING: "waiting",
+    READY: "ready",
     UNSUPPORTED: "unsupported",
-    DISCOVERING: "discovering" // S7B: New state
+    ERROR: "error",
   });
   const DOWNLOADABLE_STREAM_TYPES = new Set(["PROGRESSIVE", "HLS", "DASH"]);
 
@@ -4285,23 +4343,27 @@
 
       const d = this.discovery.state;
       const showUnsupported = d === DISCOVERY.UNSUPPORTED && count === 0;
-      const showWaiting = (d === DISCOVERY.WAITING || d === DISCOVERY.DISCOVERING) && count === 0;
-      
-      this.pillBtn.classList.toggle("unsupported", showUnsupported);
-      this.pillBtn.classList.toggle("waiting", showWaiting);
-      
-      // S2C: Disable pill if zero downloadable options.
-      this.pillBtn.disabled = showUnsupported || showWaiting;
-      
+      const showError = d === DISCOVERY.ERROR && count === 0;
+      const showScanning = (d === DISCOVERY.SCANNING || d === DISCOVERY.PARTIAL) && count === 0;
+      const showWaiting = (d === DISCOVERY.WAITING || d === DISCOVERY.IDLE) && count === 0;
+
+      this.pillBtn.classList.toggle("unsupported", showUnsupported || showError);
+      this.pillBtn.classList.toggle("waiting", showWaiting || showScanning);
+
+      // Keep the pill interactive so users can open the explanatory menu or trigger a rescan.
+      this.pillBtn.disabled = false;
+
       if (showUnsupported) {
         this.labelEl.textContent = this.unsupportedLabel;
-      } else if (showWaiting) {
-        this.labelEl.textContent = d === DISCOVERY.DISCOVERING ? "Discovering…" : this.defaultLabel;
+      } else if (showError) {
+        this.labelEl.textContent = "Discovery error";
+      } else if (showScanning) {
+        this.labelEl.textContent = "Scanning…";
       } else {
         this.labelEl.textContent = this.defaultLabel;
       }
-      
-      this.pillBtn.title = showUnsupported || showWaiting ? this.discovery.reason || "" : "";
+
+      this.pillBtn.title = showUnsupported || showWaiting || showScanning || showError ? this.discovery.reason || "" : "";
     }
 
     _statusRow(title, detail) {
@@ -4329,11 +4391,17 @@
       }
 
       if (this.options.length === 0) {
-        this.optionsContainer.replaceChildren(
-          this.discovery.state === DISCOVERY.UNSUPPORTED
-            ? this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.")
-            : this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.")
-        );
+        let row;
+        if (this.discovery.state === DISCOVERY.UNSUPPORTED) {
+          row = this._statusRow("Not downloadable", this.discovery.reason || "This media is protected or streamed in an unsupported way.");
+        } else if (this.discovery.state === DISCOVERY.ERROR) {
+          row = this._statusRow("Discovery error", this.discovery.reason || "Media discovery encountered an error.");
+        } else if (this.discovery.state === DISCOVERY.SCANNING) {
+          row = this._statusRow("Scanning for media…", this.discovery.reason || "Checking page and network streams.");
+        } else {
+          row = this._statusRow("Waiting for media…", this.discovery.reason || "Play the media to detect available formats.");
+        }
+        this.optionsContainer.replaceChildren(row);
         return;
       }
 
@@ -4435,7 +4503,8 @@
       if (this.onBeforeToggle) this.onBeforeToggle(this);
 
       const downloadable = this._downloadable();
-      if (this.options.length === 1 && downloadable.length === 1) {
+      const isSettled = this.discovery.state !== DISCOVERY.SCANNING && this.discovery.state !== DISCOVERY.PARTIAL;
+      if (downloadable.length === 1 && isSettled) {
         const single = downloadable[0];
         if (this._inFlight.has(single.id)) return;
         this.closeMenu();

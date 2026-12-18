@@ -58,6 +58,8 @@
       this._publishTimer = null;
       this._graceTimers = new Map();
       this._lastScanAt = 0;
+      this._scanSeq = 0;
+      this._activeScans = 0;
       this._navCutoff = 0;
       this._frame = { frameId: -1, parentFrameId: -1, isTop: this._computeIsTop(), tabTitle: "", tabUrl: "" };
       this._running = false;
@@ -277,13 +279,27 @@
     // ---------------------------------------------------------------- public controls
 
     requestScan(reason = "manual", { force = false } = {}) {
-      if (!this._running) return;
+      if (!this._running) return Promise.resolve();
       const t = this.now();
-      if (!force && t - this._lastScanAt < this.config.scanCooldownMs) return;
+      if (!force && t - this._lastScanAt < this.config.scanCooldownMs) return Promise.resolve();
       this._lastScanAt = t;
+      const seq = ++this._scanSeq;
+      this._activeScans += 1;
+      this._schedulePublish();
+
+      const pending = [];
       for (const [id, entry] of this._extractors) {
-        if (entry.state === "running") this._guard(id, "scan", () => entry.extractor.scan(reason));
+        if (entry.state === "running") {
+          const res = this._guard(id, "scan", () => entry.extractor.scan(reason));
+          if (res && typeof res.then === "function") pending.push(res);
+        }
       }
+      return Promise.allSettled(pending).then(() => {
+        if (this._activeScans > 0) this._activeScans -= 1;
+        if (seq === this._scanSeq && this._running) {
+          this._schedulePublish();
+        }
+      });
     }
 
     notifyNavigation(url) {
@@ -527,6 +543,17 @@
       return pool.slice().sort((a, b) => score(b) - score(a))[0];
     }
 
+    _hasRecentExtractorErrors() {
+      let hasError = false;
+      for (const entry of this._extractors.values()) {
+        if (entry.errors && entry.errors.length > 0) {
+          hasError = true;
+          break;
+        }
+      }
+      return hasError;
+    }
+
     _statusFor(player, options, info) {
       const S = C.DISCOVERY_STATES;
       if (!info.eligible) {
@@ -534,8 +561,12 @@
       }
 
       const downloadable = options.filter((o) => !o.isDrm);
+      const isScanning = this._activeScans > 0;
       if (downloadable.length) {
         this._clearGraceTimer(player.id);
+        if (isScanning) {
+          return { state: S.PARTIAL, reason: "Scanning for additional formats…" };
+        }
         return { state: S.READY, reason: "" };
       }
 
@@ -544,6 +575,14 @@
       }
       if (player.signals.drm) {
         return { state: S.UNSUPPORTED, reason: "This media uses encrypted (DRM) playback and can't be downloaded." };
+      }
+
+      if (isScanning) {
+        return { state: S.SCANNING, reason: "Scanning page and network for media…" };
+      }
+
+      if (this._hasRecentExtractorErrors() && options.length === 0) {
+        return { state: S.ERROR, reason: "Media discovery encountered an error. Click to retry." };
       }
 
       if (player.usesBlob && player.startedPlayingAt) {
