@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from app.domain.downloads.entities.download import Download
 from app.engine.backends.base import DownloadBackend
-from app.engine.backends.hls_dash import DASHBackend, HLSBackend
+from app.engine.backends.hls_dash import DASHBackend, HLSBackend, MuxBackend
 from app.engine.backends.youtube import YouTubeBackend
 
 
@@ -33,5 +33,8 @@ class DownloadBackendFactory:
 
         if media_type == "DASH" or lower_url.endswith(".mpd"):
             return DASHBackend()
+
+        if download.companion_audio_url:
+            return MuxBackend()
 
         return None

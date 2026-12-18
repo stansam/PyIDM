@@ -8,7 +8,7 @@ from app.domain.downloads.entities.download import Download
 from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.engine.backends.factory import DownloadBackendFactory
-from app.engine.backends.hls_dash import DASHBackend, HLSBackend
+from app.engine.backends.hls_dash import DASHBackend, HLSBackend, MuxBackend
 from app.engine.backends.youtube import YouTubeBackend
 from app.engine.validation.download_validator import DownloadValidator
 
@@ -63,3 +63,12 @@ def test_backend_factory_selects_appropriate_backend(tmp_path: Path) -> None:
         DownloadBackendFactory.select(_make_download("https://www.youtube.com/watch?v=dQw4w9WgXcQ", tmp_path, "YOUTUBE")),
         YouTubeBackend,
     )
+    dl_mux = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://rr1.googlevideo.com/videoplayback?mime=video/mp4"),
+        destination_directory=tmp_path,
+        filename="mux.mp4",
+        media_type="PROGRESSIVE",
+        companion_audio_url="https://rr1.googlevideo.com/videoplayback?mime=audio/mp4",
+    )
+    assert isinstance(DownloadBackendFactory.select(dl_mux), MuxBackend)

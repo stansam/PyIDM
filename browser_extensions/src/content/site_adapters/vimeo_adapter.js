@@ -61,7 +61,8 @@
 
       // S10A: Verify config identity against current location to prevent stale metadata.
       const loc = actx.window.location;
-      const clipId = /^\/(?:video\/)?(\d+)/.exec(loc.pathname)?.[1];
+      const lastSeg = (loc.pathname || "").split("/").filter(Boolean).pop() || "";
+      const clipId = /^\d+$/.test(lastSeg) ? lastSeg : null;
       if (clipId && config.video && String(config.video.id) !== clipId) return [];
 
       const video = config.video || {};
@@ -79,6 +80,7 @@
         out.push({
           playerId,
           url: p.url,
+          mediaType: "PROGRESSIVE",
           mimeType: p.mime || "video/mp4",
           width: p.width,
           height: p.height,

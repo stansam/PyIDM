@@ -100,14 +100,28 @@
 
       let response = null;
       if (actx.bridge) {
-        const data = await actx.bridge.request("youtube", { videoId }, 2000);
+        const data = await actx.bridge.request("youtube", { videoId }, 5000);
         if (data && data.playerResponse && typeof data.playerResponse === "object") response = data.playerResponse;
       }
       if (!response || !response.videoDetails || response.videoDetails.videoId !== videoId) {
         const inline = readInlinePlayerResponse(actx.document);
         if (inline && inline.videoDetails && inline.videoDetails.videoId === videoId) response = inline;
       }
-      if (!response || !response.videoDetails || response.videoDetails.videoId !== videoId) return [];
+      if (!response || !response.videoDetails || response.videoDetails.videoId !== videoId) {
+        return [{
+          playerId: "*",
+          url: loc.href,
+          mediaType: "YOUTUBE",
+          resourceType: "combined",
+          container: "mp4",
+          qualityHint: "Best Available",
+          title: null,
+          isLive: false,
+          isDrm: false,
+          verified: true,
+          variant: { kind: "youtube-page", video_id: videoId },
+        }];
+      }
 
       const details = response.videoDetails;
       const title = U.sanitizeText(details.title || "", 200);
@@ -130,6 +144,7 @@
         return {
           playerId,
           url: f.url,
+          mediaType: "PROGRESSIVE",
           mimeType: mime,
           codecs,
           width: f.width,
@@ -153,10 +168,12 @@
       }
       const adaptive = (sd.adaptiveFormats || []).map((f) => toCandidate(f, true)).filter(Boolean);
       const audio = adaptive.filter((c) => c.resourceType === "audio").sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      const FAMILY_AUDIO = { mp4: ["mp4", "m4a"], webm: ["webm", "weba"] };
       for (const c of adaptive) {
         if (c.resourceType === "video") {
           const fam = containerFamily(c.mimeType);
-          const match = audio.find((a) => containerFamily(a.mimeType) === fam) || audio[0];
+          const allowed = FAMILY_AUDIO[fam] || [fam];
+          const match = audio.find((a) => allowed.includes(containerFamily(a.mimeType))) || null;
           if (match) c.companionAudioUrl = match.url;
         }
         out.push(c);

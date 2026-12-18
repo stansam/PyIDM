@@ -1,50 +1,13 @@
-"""HLS and DASH streaming backends using ffmpeg."""
+"""HLS, DASH, and Mux streaming backends using FFmpegRunner."""
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 import threading
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.interfaces.progress_reporter import ProgressReporter
 from app.engine.backends.base import DownloadBackend
-
-
-def _run_ffmpeg(
-    download: Download,
-    cancel_event: threading.Event,
-    kind: str,
-) -> bool:
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        raise RuntimeError(
-            f"{kind} download requires ffmpeg on PATH, but ffmpeg was not found."
-        )
-
-    download.final_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [ffmpeg_bin, "-y", "-i", download.url.raw]
-    if download.companion_audio_url:
-        cmd.extend(["-i", download.companion_audio_url])
-    cmd.extend(["-c", "copy", str(download.final_path)])
-
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    while proc.poll() is None:
-        if cancel_event.is_set():
-            proc.terminate()
-            proc.wait(timeout=5)
-            return False
-        cancel_event.wait(0.25)
-
-    if proc.returncode != 0:
-        err = proc.stderr.read() if proc.stderr else ""
-        raise RuntimeError(f"ffmpeg {kind} failed (code {proc.returncode}): {err[-300:]}")
-    return True
+from app.engine.backends.ffmpeg_runner import FFmpegRunner
 
 
 class HLSBackend(DownloadBackend):
@@ -56,7 +19,14 @@ class HLSBackend(DownloadBackend):
         cancel_event: threading.Event,
         progress_reporter: ProgressReporter | None = None,
     ) -> bool:
-        return _run_ffmpeg(download, cancel_event, "HLS")
+        return FFmpegRunner.run(
+            download.url.raw,
+            download.final_path,
+            cancel_event,
+            kind="HLS",
+            companion_audio_url=download.companion_audio_url,
+            custom_headers=download.custom_headers,
+        )
 
 
 class DASHBackend(DownloadBackend):
@@ -68,4 +38,30 @@ class DASHBackend(DownloadBackend):
         cancel_event: threading.Event,
         progress_reporter: ProgressReporter | None = None,
     ) -> bool:
-        return _run_ffmpeg(download, cancel_event, "DASH")
+        return FFmpegRunner.run(
+            download.url.raw,
+            download.final_path,
+            cancel_event,
+            kind="DASH",
+            companion_audio_url=download.companion_audio_url,
+            custom_headers=download.custom_headers,
+        )
+
+
+class MuxBackend(DownloadBackend):
+    """Backend for muxing progressive video + companion audio streams."""
+
+    def execute(
+        self,
+        download: Download,
+        cancel_event: threading.Event,
+        progress_reporter: ProgressReporter | None = None,
+    ) -> bool:
+        return FFmpegRunner.run(
+            download.url.raw,
+            download.final_path,
+            cancel_event,
+            kind="MUX",
+            companion_audio_url=download.companion_audio_url,
+            custom_headers=download.custom_headers,
+        )

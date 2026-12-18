@@ -10,11 +10,11 @@
  */
 
 const MANIFEST_URL_RE = /\.(m3u8|mpd)(\?.*)?$/i;
-const MANIFEST_PATH_RE = /\/manifest\/(hls|dash)(\/|\?|$)/i;
+const MANIFEST_PATH_RE = /\/manifest\/(hls|dash)[-_a-z0-9]*(\/|\?|$)/i;
 const STANDALONE_MEDIA_URL_RE = /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|aac|ogg|oga|opus|flac|wav)(\?.*)?$/i;
 
 // Transient stream fragments, byte-range chunk URLs and segment templates are never downloads.
-const CHUNK_PATTERNS = /(\.(ts|m4s|m4f|mp4frag|cmfv|cmfa)(\?|$)|[?&](range|bytestart)=\d+|\/frag\(\d+\)|\/fragments?[-_/]\d+|\/segment[-_]\d+|\/seg[-_]\d+|\/chunk[-_]\d+|\/sq\/\d+|init\.(mp4|m4s)|_TPL_\.mp4|\/template\/|\$Number\$|\$Time\$|\/videoplayback\?.*[?&]sq=\d+)/i;
+const CHUNK_PATTERNS = /(\.(ts|m4s|m4f|mp4frag|cmfv|cmfa)(\?|$)|[?&](range|bytestart)=\d+|\/frag\(\d+\)|\/fragments?[-_/]\d+|\/segment[-_]\d+|\/seg[-_]\d+|\/chunk[-_]\d+|\/sq\/\d+|init\.(mp4|m4s)|_TPL_\.mp4|\/template\/|\$Number\$|\$Time\$)/i;
 
 const MANIFEST_MIMES = ["application/x-mpegurl", "application/vnd.apple.mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/dash+xml"];
 const MIN_VIDEO_BYTES = 1000000;
