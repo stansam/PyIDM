@@ -122,3 +122,44 @@ def test_queue_manager_progression(tmp_path: Path) -> None:
     assert dl_mgr.get_active_count() <= 1
 
     http_client.close()
+
+
+def test_queue_enforces_per_queue_limit_and_skips_paused(tmp_path) -> None:
+    from unittest.mock import MagicMock
+
+    from app.domain.downloads.entities.download import Download
+    from app.domain.downloads.enums.download_status import DownloadStatus
+    from app.domain.downloads.value_objects.ids import create_download_id, create_queue_id
+    from app.domain.downloads.value_objects.url import DownloadUrl
+    from app.engine.manager.queue_manager import DownloadQueue, QueueManager, QueueStatus
+
+    dl1 = Download(id=create_download_id(), url=DownloadUrl.parse("https://example.com/1.bin"), destination_directory=tmp_path, filename="1.bin", status=DownloadStatus.QUEUED)
+    dl2 = Download(id=create_download_id(), url=DownloadUrl.parse("https://example.com/2.bin"), destination_directory=tmp_path, filename="2.bin", status=DownloadStatus.QUEUED)
+    dl3 = Download(id=create_download_id(), url=DownloadUrl.parse("https://example.com/3.bin"), destination_directory=tmp_path, filename="3.bin", status=DownloadStatus.PAUSED)
+
+    store = {dl1.id: dl1, dl2.id: dl2, dl3.id: dl3}
+    repo = MagicMock()
+    repo.get_by_id.side_effect = lambda did: store.get(did)
+
+    dm = MagicMock()
+    dm.get_active_count.return_value = 0
+    dm.is_active.return_value = False
+    dm.start_download.return_value = True
+
+    qm = QueueManager(download_manager=dm, download_repo=repo, max_global_concurrent=5)
+    q = DownloadQueue(id=create_queue_id(), name="Limited", status=QueueStatus.RUNNING, max_concurrent=1)
+    q.add_download(dl1.id)
+    q.add_download(dl2.id)
+    q.add_download(dl3.id)
+    qm.register_queue(q)
+
+    dispatched = qm.tick()
+    assert dispatched == 1
+    dm.start_download.assert_called_once_with(dl1.id)
+
+    # Paused download is never auto-dispatched even with available slots
+    dl1.status = DownloadStatus.COMPLETED
+    dl2.status = DownloadStatus.COMPLETED
+    dm.start_download.reset_mock()
+    assert qm.tick() == 0
+    dm.start_download.assert_not_called()

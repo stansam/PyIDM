@@ -11,6 +11,7 @@ from app.domain.downloads.interfaces.repositories import (
     SegmentRepository,
 )
 from app.domain.downloads.value_objects.ids import DownloadId
+from app.domain.exceptions.domain_errors import InvalidTransitionError
 from app.engine.downloader.orchestrator import DownloadOrchestrator
 from app.engine.monitoring.token_bucket import TokenBucket
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
@@ -97,20 +98,38 @@ class DownloadManager:
             return False
 
     def cancel_download(self, download_id: DownloadId) -> bool:
-        """Signal an active download orchestrator to cancel."""
+        """Signal an active download orchestrator to cancel, or validate transition if inactive."""
         with self._lock:
             orchestrator = self._active_orchestrators.get(download_id)
             if orchestrator:
                 orchestrator.request_cancel()
                 return True
-            else:
-                # If not active, mark directly in database
-                dl = self.download_repo.get_by_id(download_id)
-                if dl:
-                    dl.status = DownloadStatus.CANCELLED
-                    self.download_repo.save(dl)
-                    return True
+            dl = self.download_repo.get_by_id(download_id)
+            if not dl:
+                return False
+            try:
+                dl.transition_to(DownloadStatus.CANCELLED)
+            except InvalidTransitionError:
+                return False
+            self.download_repo.save(dl)
+            return True
+
+    def resume_download(self, download_id: DownloadId) -> bool:
+        """Explicitly resume a paused download."""
+        dl = self.download_repo.get_by_id(download_id)
+        if not dl:
             return False
+        if dl.status == DownloadStatus.PAUSED:
+            try:
+                dl.transition_to(DownloadStatus.QUEUED)
+            except InvalidTransitionError:
+                return False
+            self.download_repo.save(dl)
+        return self.start_download(download_id)
+
+    def is_active(self, download_id: DownloadId) -> bool:
+        with self._lock:
+            return download_id in self._active_orchestrators
 
     def get_active_count(self) -> int:
         with self._lock:

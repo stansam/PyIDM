@@ -79,6 +79,13 @@ class QueueManager:
                 for dl_id in q.download_ids:
                     self.download_manager.pause_download(dl_id)
 
+    def resume_queue(self, queue_id: QueueId) -> None:
+        """Resume a paused queue so eligible queued downloads can dispatch."""
+        with self._lock:
+            q = self._queues.get(queue_id)
+            if q:
+                q.status = QueueStatus.RUNNING
+
     def tick(self) -> int:
         """Evaluate running queues and dispatch downloads into open concurrency slots."""
         with self._lock:
@@ -88,6 +95,7 @@ class QueueManager:
                 return 0
 
             dispatched = 0
+            dispatched_ids: set[DownloadId] = set()
             # Sort queues by priority descending
             running_queues = sorted(
                 [q for q in self._queues.values() if q.status == QueueStatus.RUNNING],
@@ -96,18 +104,36 @@ class QueueManager:
             )
 
             for q in running_queues:
+                if dispatched >= available_global_slots:
+                    break
+                if q.max_concurrent <= 0:
+                    continue
+
+                queue_active = sum(
+                    1
+                    for did in q.download_ids
+                    if self.download_manager.is_active(did) or did in dispatched_ids
+                )
+                available_queue_slots = max(0, q.max_concurrent - queue_active)
+                if available_queue_slots <= 0:
+                    continue
+
+                queue_dispatched = 0
                 for dl_id in list(q.download_ids):
-                    if dispatched >= available_global_slots:
+                    if dispatched >= available_global_slots or queue_dispatched >= available_queue_slots:
                         break
+                    if dl_id in dispatched_ids:
+                        continue
 
                     dl = self.download_repo.get_by_id(dl_id)
                     if dl and dl.status in (
                         DownloadStatus.PENDING,
                         DownloadStatus.QUEUED,
-                        DownloadStatus.PAUSED,
                     ):
                         if self.download_manager.start_download(dl_id):
                             dispatched += 1
+                            queue_dispatched += 1
+                            dispatched_ids.add(dl_id)
 
             return dispatched
 
