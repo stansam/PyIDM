@@ -88,17 +88,22 @@ class SizeProbeThread(QThread):
 
             with httpx.Client(follow_redirects=True, timeout=5.0, verify=False) as client:
                 # 2. Try HEAD request first
+                if self.isInterruptionRequested():
+                    return
                 try:
                     resp = client.head(self.url, headers=headers)
                     cl = resp.headers.get("content-length")
                     if cl and cl.isdigit() and int(cl) > 0:
                         size_bytes = int(cl)
-                        self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
+                        if not self.isInterruptionRequested():
+                            self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
                         return
                 except Exception:
                     pass
 
                 # 3. Fallback to Range GET request for byte 0
+                if self.isInterruptionRequested():
+                    return
                 try:
                     range_headers = {**headers, "Range": "bytes=0-0"}
                     resp = client.get(self.url, headers=range_headers)
@@ -107,7 +112,8 @@ class SizeProbeThread(QThread):
                         total_str = cr.split("/")[-1].strip()
                         if total_str.isdigit() and int(total_str) > 0:
                             size_bytes = int(total_str)
-                            self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
+                            if not self.isInterruptionRequested():
+                                self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
                             return
                 except Exception:
                     pass
@@ -412,7 +418,7 @@ class DownloadConfirmationDialog(QDialog):
         chosen_ext = self.ext_combo.currentText().strip()
 
         # If user included extension in stem field, remove it to prevent duplicates (e.g. video.mp4.mp4)
-        if clean_stem.lower().endswith(chosen_ext.lower()):
+        if chosen_ext and clean_stem.lower().endswith(chosen_ext.lower()):
             clean_stem = clean_stem[: -len(chosen_ext)]
 
         final_filename = f"{clean_stem}{chosen_ext}"

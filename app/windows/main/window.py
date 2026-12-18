@@ -396,7 +396,14 @@ class MainWindow(QMainWindow):
                     )
                     return
 
-                headers = HttpHeaders()
+                _SAFE_BROWSER_HEADERS = {"user-agent", "origin", "accept", "accept-language", "referer", "cookie"}
+                raw_headers = returned_metadata.get("headers")
+                safe_headers: dict[str, str] = {}
+                if isinstance(raw_headers, dict):
+                    for k, v in raw_headers.items():
+                        if isinstance(k, str) and isinstance(v, str) and k.lower() in _SAFE_BROWSER_HEADERS:
+                            safe_headers[k] = v
+                headers = HttpHeaders(safe_headers)
                 if page_url:
                     headers = headers.with_header("Referer", page_url)
                 # S15: Add cookies from metadata

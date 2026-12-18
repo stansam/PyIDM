@@ -294,3 +294,8 @@ PyIDM Native Messaging Registration Status:
 - **Single-Option Dispatch (`overlay.js`)**: Direct dispatch occurs only when `downloadable.length === 1` and discovery is settled (not `scanning` or `partial`). Otherwise, the menu opens immediately and updates incrementally.
 - **Interactive Status Menus (`overlay.js`)**: The overlay pill remains enabled in `unsupported`, `waiting`, `scanning`, and `error` states so users can open the menu to view explanatory status rows.
 - **MV3 Hybrid Caching (`sniffer.js`, `network_extractor.js`)**: `sniffer.js` persists `frameMediaMap` to `chrome.storage.session` (debounced, 30-minute TTL, invalidated on navigation/tab close) and restores on service worker wake-up; `NetworkExtractor` maintains a per-frame in-memory cache cleared on `navigate` and `FRAME_MEDIA_CLEARED`.
+
+## Node 2: Browser-to-Desktop Bridge
+
+- **Request ID & Idempotency**: `service_worker.js` generates a unique `request_id` per `START_DOWNLOAD` message, `native_host.py` forwards `request_id` in the JSON payload to `POST /api/v1/downloads`, and `server.py` (`AddDownloadPayload`) caches recent `request_id` responses for 30 seconds to prevent duplicate dialogs or downloads on retries.
+- **Security**: Local HTTP API enforces `127.0.0.1:{api_port}` / `localhost:{api_port}` `Host` header validation, `X-PyIDM-API-Key` constant-time comparison, and strict extension-origin CORS.

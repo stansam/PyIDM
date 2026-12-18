@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import threading
+import time
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Security
@@ -25,6 +26,7 @@ from app.shared.constants import API_KEY_HEADER_NAME
 class AddDownloadPayload(BaseModel):
     """Extended payload matching MediaDownloadRequest for full metadata preservation (S11)."""
 
+    request_id: str | None = None
     url: str
     filename: str | None = None
     headers: dict[str, str] | None = None
@@ -81,8 +83,19 @@ def create_browser_api_app(container: Container) -> FastAPI:
     async def health_check() -> dict[str, str]:
         return {"status": "ok", "app": "PyIDM"}
 
+    _recent_requests: dict[str, tuple[float, dict[str, str]]] = {}
+    _REQUEST_CACHE_TTL_SEC = 30.0
+
     @app.post("/api/v1/downloads", dependencies=[Depends(verify_loopback_and_token)])
     async def enqueue_download(payload: AddDownloadPayload) -> dict[str, str]:
+        now = time.monotonic()
+        if payload.request_id:
+            expired = [k for k, (ts, _) in _recent_requests.items() if now - ts > _REQUEST_CACHE_TTL_SEC]
+            for k in expired:
+                _recent_requests.pop(k, None)
+            cached = _recent_requests.get(payload.request_id)
+            if cached is not None:
+                return cached[1]
         try:
             url = DownloadUrl.parse(payload.url)
         except Exception as e:
@@ -164,7 +177,7 @@ def create_browser_api_app(container: Container) -> FastAPI:
             if result_container["status"] == "accepted":
                 download_id_val = result_container["download_id"]
                 final_filename_val = result_container["final_filename"]
-                return {
+                resp = {
                     "status": "prompted",
                     "url": payload.url,
                     "download_id": str(download_id_val) if download_id_val else "",
@@ -172,6 +185,9 @@ def create_browser_api_app(container: Container) -> FastAPI:
                     if final_filename_val
                     else (payload.filename or ""),
                 }
+                if payload.request_id:
+                    _recent_requests[payload.request_id] = (time.monotonic(), resp)
+                return resp
             return {"status": "cancelled", "url": payload.url}
 
         custom_h = HttpHeaders(payload.headers) if payload.headers else HttpHeaders()

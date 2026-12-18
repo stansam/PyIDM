@@ -309,6 +309,7 @@ class NativeMessagingHost:
         secret = self.container.settings.api_secret_key
 
         forward_payload: dict[str, object] = {
+            "request_id": _optional_str(message.get("request_id")),
             "url": url.raw,
             "filename": filename,
             "headers": custom_headers.to_dict(),
