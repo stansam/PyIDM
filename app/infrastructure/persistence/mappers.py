@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +24,9 @@ from app.domain.downloads.value_objects.ids import (
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.infrastructure.persistence.models import DownloadModel, DownloadSegmentModel
 from app.shared.types import Priority
+
+
+logger = logging.getLogger(__name__)
 
 
 class ModelMapper:
@@ -63,7 +67,14 @@ class ModelMapper:
         if model.custom_headers:
             try:
                 headers_dict = json.loads(model.custom_headers)
-            except Exception:
+            except json.JSONDecodeError as e:
+                logger.warning(
+                    f"Failed to decode custom_headers for download {model.id}: {e}. "
+                    f"Raw data: {model.custom_headers[:200]}"
+                )
+                headers_dict = {}
+            except Exception as e:
+                logger.warning(f"Unexpected error decoding custom_headers for download {model.id}: {e}")
                 headers_dict = {}
 
         return Download(

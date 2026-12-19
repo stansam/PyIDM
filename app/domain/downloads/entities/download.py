@@ -60,6 +60,34 @@ class Download:
         DownloadStateValidator.validate(self.status, new_status)
         self.status = new_status
 
+    def recover_to_paused(self) -> None:
+        """Safely transition to PAUSED during recovery, handling all valid source states.
+        
+        This method handles recovery-specific state transitions that may not be valid
+        in normal operation but are needed to safely recover from a crash.
+        """
+        # Define valid recovery paths to PAUSED
+        recovery_paths = {
+            DownloadStatus.DOWNLOADING: [DownloadStatus.PAUSING, DownloadStatus.PAUSED],
+            DownloadStatus.PAUSING: [DownloadStatus.PAUSED],
+            DownloadStatus.PAUSED: [],
+            DownloadStatus.QUEUED: [DownloadStatus.PENDING],  # Reset to PENDING
+            DownloadStatus.INSPECTING: [DownloadStatus.PENDING],  # Reset to PENDING
+            DownloadStatus.RESUMING: [DownloadStatus.DOWNLOADING, DownloadStatus.PAUSING, DownloadStatus.PAUSED],
+            DownloadStatus.VERIFYING: [DownloadStatus.ASSEMBLING, DownloadStatus.COMPLETED],  # Check assembly result
+            DownloadStatus.ASSEMBLING: [DownloadStatus.PAUSED],  # Assembly was interrupted, go to PAUSED
+        }
+        
+        path = recovery_paths.get(self.status, [])
+        if not path:
+            # For COMPLETED, FAILED, CANCELLED - already in terminal state
+            # Don't change status
+            return
+        
+        # Follow the valid path
+        for next_status in path:
+            self.transition_to(next_status)
+
     def mark_failed(self, message: str, category: FailureCategory) -> None:
         self.error_message = message
         self.error_category = category

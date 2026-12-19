@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
@@ -11,6 +13,9 @@ from app.domain.downloads.interfaces.repositories import (
     SegmentRepository,
 )
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +47,7 @@ class RecoveryManager:
         candidates: list[RecoveryCandidate] = []
 
         for dl in active_downloads:
-            self._manifest_storage.load(dl.id)
+            manifest = self._manifest_storage.load(dl.id)
             segments = self._segment_repo.get_by_download_id(dl.id)
 
             if not segments:
@@ -59,6 +64,10 @@ class RecoveryManager:
                     )
                 )
                 continue
+
+            # Use manifest to verify segment file locations and detect discrepancies
+            if manifest:
+                self._reconcile_with_manifest(dl, segments, manifest)
 
             # Verify actual segment file sizes on disk
             reconciled_total = 0
@@ -77,7 +86,7 @@ class RecoveryManager:
                     self._segment_repo.update_segment(seg)
 
             dl.downloaded_bytes = reconciled_total
-            dl.status = DownloadStatus.PAUSED
+            dl.recover_to_paused()
             self._download_repo.save(dl)
 
             candidates.append(
@@ -90,3 +99,178 @@ class RecoveryManager:
             )
 
         return candidates
+
+    def _reconcile_with_manifest(
+        self, dl: Download, segments: list, manifest
+    ) -> None:
+        """Cross-reference manifest segments with DB segments and detect discrepancies."""
+        manifest_segments = {s.segment_index: s for s in manifest.segments}
+        db_segments = {s.segment_index: s for s in segments}
+
+        # Check for segments in manifest but not in DB
+        for idx, mseg in manifest_segments.items():
+            if idx not in db_segments:
+                logger.warning(
+                    f"Download {dl.id}: Segment {idx} in manifest but not in DB"
+                )
+
+        # Check for segments in DB but not in manifest
+        for idx, dseg in db_segments.items():
+            if idx not in manifest_segments:
+                logger.warning(
+                    f"Download {dl.id}: Segment {idx} in DB but not in manifest"
+                )
+            else:
+                mseg = manifest_segments[idx]
+                # Verify temp_file_path matches
+                if mseg.temp_file_path and not dseg.temp_file_path:
+                    # Use manifest's temp_file_path if DB is missing it
+                    dseg.temp_file_path = Path(mseg.temp_file_path)
+                    logger.info(
+                        f"Download {dl.id}: Restored temp_file_path for segment {idx} from manifest"
+                    )
+                elif mseg.temp_file_path and dseg.temp_file_path:
+                    if Path(mseg.temp_file_path) != dseg.temp_file_path:
+                        logger.warning(
+                            f"Download {dl.id}: Segment {idx} temp_file_path mismatch: "
+                            f"DB={dseg.temp_file_path}, manifest={mseg.temp_file_path}"
+                        )
+                        # Prefer manifest path if DB path doesn't exist
+                        if not dseg.temp_file_path.exists() and Path(mseg.temp_file_path).exists():
+                            dseg.temp_file_path = Path(mseg.temp_file_path)
+                            logger.info(
+                                f"Download {dl.id}: Using manifest temp_file_path for segment {idx}"
+                            )
+
+                # Cross-check downloaded_bytes
+                if mseg.downloaded_bytes != dseg.downloaded_bytes:
+                    logger.warning(
+                        f"Download {dl.id}: Segment {idx} downloaded_bytes mismatch: "
+                        f"DB={dseg.downloaded_bytes}, manifest={mseg.downloaded_bytes}"
+                    )
+                    # Use the smaller value to be safe (prevent forward corruption)
+                    dseg.downloaded_bytes = min(mseg.downloaded_bytes, dseg.downloaded_bytes)
+
+                # Cross-check status
+                if mseg.status != dseg.status.value:
+                    logger.warning(
+                        f"Download {dl.id}: Segment {idx} status mismatch: "
+                        f"DB={dseg.status.value}, manifest={mseg.status}"
+                    )
+
+    def scan_orphaned_temp_dirs(self) -> list[RecoveryCandidate]:
+        """Scan filesystem for temp dirs without DB records and reconstruct downloads."""
+        candidates: list[RecoveryCandidate] = []
+        if not self._manifest_storage._temp_base_dir.exists():
+            return candidates
+
+        for temp_dir in self._manifest_storage._temp_base_dir.iterdir():
+            if not temp_dir.is_dir():
+                continue
+
+            # Check if download exists in DB
+            try:
+                from app.domain.downloads.value_objects.ids import parse_download_id
+                download_id = parse_download_id(temp_dir.name)
+                existing = self._download_repo.get_by_id(download_id)
+                if existing:
+                    continue  # Already handled by get_active()
+            except ValueError:
+                continue  # Not a valid UUID
+
+            # Load manifest
+            manifest = self._manifest_storage.load(parse_download_id(temp_dir.name))
+            if not manifest:
+                logger.warning(f"Orphaned temp dir {temp_dir.name} has no valid manifest, skipping")
+                continue
+
+            # Reconstruct download from manifest
+            try:
+                candidate = self._reconstruct_from_manifest(manifest)
+                if candidate:
+                    candidates.append(candidate)
+            except Exception as e:
+                logger.error(f"Failed to reconstruct download from manifest {temp_dir.name}: {e}")
+
+        return candidates
+
+    def _reconstruct_from_manifest(self, manifest) -> RecoveryCandidate | None:
+        """Reconstruct a Download entity and its segments from a manifest."""
+        from app.domain.downloads.entities.download import Download
+        from app.domain.downloads.entities.segment import DownloadSegment
+        from app.domain.downloads.enums.download_status import DownloadStatus
+        from app.domain.downloads.enums.segment_status import SegmentStatus
+        from app.domain.downloads.enums.strategy import DownloadStrategy
+        from app.domain.downloads.value_objects.ids import parse_download_id, parse_segment_id
+        from app.domain.downloads.value_objects.byte_range import ByteRange
+        from app.domain.downloads.value_objects.url import DownloadUrl
+        from datetime import UTC, datetime
+        from pathlib import Path
+
+        download_id = parse_download_id(manifest.download_id)
+
+        # Create Download entity - use a placeholder URL since we don't have the original
+        # The actual URL would need to be recovered from elsewhere or user input
+        dl = Download(
+            id=download_id,
+            url=DownloadUrl.parse("http://example.com/placeholder"),  # Placeholder URL
+            destination_directory=Path("."),  # Placeholder
+            filename=manifest.download_id,  # Placeholder
+            status=DownloadStatus.PENDING,
+            strategy=DownloadStrategy(manifest.strategy) if manifest.strategy else None,
+            total_size=manifest.total_size,
+            downloaded_bytes=0,
+            etag=manifest.etag,
+            last_modified=manifest.last_modified,
+            created_at=datetime.fromisoformat(manifest.created_at.replace("Z", "+00:00")),
+        )
+
+        # Create Segment entities
+        segments = []
+        reconciled_total = 0
+        all_parts_valid = True
+
+        for mseg in manifest.segments:
+            byte_range = ByteRange(start=mseg.start_byte, end=mseg.end_byte)
+            seg_id = parse_segment_id(mseg.id)
+            seg = DownloadSegment(
+                id=seg_id,
+                download_id=download_id,
+                segment_index=mseg.segment_index,
+                byte_range=byte_range,
+                status=SegmentStatus(mseg.status),
+                downloaded_bytes=mseg.downloaded_bytes,
+                temp_file_path=Path(mseg.temp_file_path) if mseg.temp_file_path else None,
+            )
+            segments.append(seg)
+
+            # Verify actual file on disk
+            if seg.temp_file_path and seg.temp_file_path.exists():
+                actual_disk_size = seg.temp_file_path.stat().st_size
+                seg.downloaded_bytes = min(actual_disk_size, seg.byte_range.length)
+                reconciled_total += seg.downloaded_bytes
+            else:
+                seg.downloaded_bytes = 0
+                all_parts_valid = False
+
+        dl.downloaded_bytes = reconciled_total
+
+        # Save to DB
+        self._download_repo.save(dl)
+        self._segment_repo.save_all(segments)
+
+        # Update manifest with reconciled data
+        for seg in segments:
+            for mseg in manifest.segments:
+                if mseg.segment_index == seg.segment_index:
+                    mseg.downloaded_bytes = seg.downloaded_bytes
+                    mseg.status = seg.status.value
+                    break
+        self._manifest_storage.save(manifest)
+
+        return RecoveryCandidate(
+            download=dl,
+            is_recoverable=all_parts_valid or reconciled_total > 0,
+            reconciled_bytes=reconciled_total,
+            reason="Reconstructed from orphaned manifest and temp files",
+        )

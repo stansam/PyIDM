@@ -33,6 +33,62 @@ from app.infrastructure.filesystem.manifest_storage import (
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
 
 
+class ProgressPersister:
+    """Persists download progress periodically during download to prevent data loss on crash."""
+
+    def __init__(
+        self,
+        segment_repo: SegmentRepository,
+        download_repo: DownloadRepository,
+        manifest_storage: JsonManifestStorage,
+        download: Download,
+        interval_chunks: int = 10,
+    ) -> None:
+        self.segment_repo = segment_repo
+        self.download_repo = download_repo
+        self.manifest_storage = manifest_storage
+        self.download = download
+        self.interval_chunks = interval_chunks
+        self.chunks_since_save = 0
+
+    def record_chunk(self, segment_id, bytes_written: int) -> None:
+        """Record a chunk write and persist if interval reached."""
+        self.chunks_since_save += 1
+        if self.chunks_since_save >= self.interval_chunks:
+            self.persist()
+            self.chunks_since_save = 0
+
+    def persist(self) -> None:
+        """Save all segments and download aggregate to DB and manifest."""
+        try:
+            segments = self.segment_repo.get_by_download_id(self.download.id)
+            self.segment_repo.save_all(segments)
+            # Save download aggregate
+            self.download.downloaded_bytes = sum(s.downloaded_bytes for s in segments)
+            self.download_repo.save(self.download)
+            # Update manifest with current progress
+            self._update_manifest(segments)
+        except Exception:
+            # Don't let persistence failures interrupt the download
+            pass
+
+    def _update_manifest(self, segments: list[DownloadSegment]) -> None:
+        """Update manifest with current segment progress."""
+        try:
+            manifest = self.manifest_storage.load(self.download.id)
+            if not manifest:
+                return
+            for seg in segments:
+                for mseg in manifest.segments:
+                    if mseg.segment_index == seg.segment_index:
+                        mseg.downloaded_bytes = seg.downloaded_bytes
+                        mseg.status = seg.status.value
+                        break
+            self.manifest_storage.save(manifest)
+        except Exception:
+            pass
+
+
 class DownloadOrchestrator:
     """Manages the full download lifecycle for an individual Download aggregate."""
 
@@ -62,6 +118,9 @@ class DownloadOrchestrator:
         self._progress_aggregator = ProgressAggregator(download, progress_reporter)
         self._retry_coordinator = RetryCoordinator(self.cancel_event)
         self._assembler = FileAssembler()
+        self._progress_persister = ProgressPersister(
+            segment_repo, download_repo, manifest_storage, download, interval_chunks=10
+        )
 
     def request_pause(self) -> None:
         """Signal cooperative pause to all active workers."""
@@ -258,7 +317,7 @@ class DownloadOrchestrator:
                     http_client=self.http_client,
                     cancel_event=self.cancel_event,
                     pause_event=self.pause_event,
-                    progress_callback=self._progress_aggregator.record_chunk,
+                    progress_callback=self._progress_persister.record_chunk,
                     speed_limiter=self.speed_limiter,
                     retry_policy=self.download.retry_policy,
                 )
@@ -268,7 +327,8 @@ class DownloadOrchestrator:
 
             if workers:
                 self._worker_pool.execute_workers(workers)
-                self.segment_repo.save_all(segments)
+                # Final persist after all workers complete
+                self._progress_persister.persist()
                 self.download.downloaded_bytes = sum(s.downloaded_bytes for s in segments)
                 self.download_repo.save(self.download)
 

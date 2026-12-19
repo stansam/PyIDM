@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -64,6 +65,10 @@ class DownloadModel(Base):
                 "status IN ('DOWNLOADING', 'QUEUED', 'INSPECTING', 'PAUSING', 'RESUMING')"
             ),
         ),
+        CheckConstraint(
+            "status IN ('PENDING', 'QUEUED', 'INSPECTING', 'DOWNLOADING', 'PAUSING', 'PAUSED', 'RESUMING', 'VERIFYING', 'ASSEMBLING', 'COMPLETED', 'FAILED', 'CANCELLED')",
+            name="ck_download_status",
+        ),
     )
 
 
@@ -91,4 +96,9 @@ class DownloadSegmentModel(Base):
     __table_args__ = (
         Index("ix_segments_download_id", "download_id"),
         CheckConstraint("start_byte <= end_byte", name="ck_segment_byte_order"),
+        UniqueConstraint("download_id", "segment_index", name="uq_download_segment_index"),
+        CheckConstraint(
+            "status IN ('PENDING', 'DOWNLOADING', 'COMPLETED', 'FAILED', 'PAUSED')",
+            name="ck_segment_status",
+        ),
     )

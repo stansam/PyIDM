@@ -35,7 +35,7 @@ class Container:
         self.session_factory = create_session_factory(self.engine)
 
         self.download_repo: DownloadRepository = SqlDownloadRepository(self.session_factory)
-        self.segment_repo: SegmentRepository = SqlSegmentRepository(self.session_factory)
+        self.segment_repo: SegmentRepository = SqlSegmentRepository(self.session_factory, self.settings.temp_dir)
         self.manifest_storage = JsonManifestStorage(self.settings.temp_dir)
 
         # Networking & Signal Adapters

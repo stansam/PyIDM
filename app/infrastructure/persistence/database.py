@@ -7,7 +7,7 @@ from sqlite3 import Connection as SqliteConnection
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import QueuePool
 
 from app.infrastructure.persistence.models import Base
 
@@ -29,11 +29,13 @@ def configure_sqlite_pragmas(db_engine: Engine) -> None:
 
 
 def create_sqlite_engine(db_path: Path) -> Engine:
-    """Create an SQLite engine configured for thread isolation with NullPool."""
+    """Create an SQLite engine configured with QueuePool for connection reuse."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
         f"sqlite:///{db_path.as_posix()}",
-        poolclass=NullPool,
+        poolclass=QueuePool,
+        pool_size=5,
+        max_overflow=0,
         connect_args={"check_same_thread": False, "timeout": 30},
     )
     configure_sqlite_pragmas(engine)

@@ -11,7 +11,7 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
         {DownloadStatus.INSPECTING, DownloadStatus.QUEUED, DownloadStatus.CANCELLED}
     ),
     DownloadStatus.QUEUED: frozenset(
-        {DownloadStatus.INSPECTING, DownloadStatus.DOWNLOADING, DownloadStatus.CANCELLED}
+        {DownloadStatus.INSPECTING, DownloadStatus.DOWNLOADING, DownloadStatus.CANCELLED, DownloadStatus.PENDING}
     ),
     DownloadStatus.INSPECTING: frozenset(
         {
@@ -19,6 +19,7 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.DOWNLOADING,
             DownloadStatus.FAILED,
             DownloadStatus.CANCELLED,
+            DownloadStatus.PENDING,
         }
     ),
     DownloadStatus.DOWNLOADING: frozenset(
@@ -39,7 +40,7 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
         }
     ),
     DownloadStatus.VERIFYING: frozenset({DownloadStatus.ASSEMBLING, DownloadStatus.FAILED}),
-    DownloadStatus.ASSEMBLING: frozenset({DownloadStatus.COMPLETED, DownloadStatus.FAILED}),
+    DownloadStatus.ASSEMBLING: frozenset({DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.PAUSED}),
     DownloadStatus.COMPLETED: frozenset(),  # Terminal
     DownloadStatus.FAILED: frozenset(
         {DownloadStatus.PENDING}  # Manual retry resets to PENDING

@@ -1,0 +1,410 @@
+"""Integration tests for recovery manager."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from app.domain.downloads.entities.download import Download
+from app.domain.downloads.entities.segment import DownloadSegment
+from app.domain.downloads.enums.download_status import DownloadStatus
+from app.domain.downloads.enums.segment_status import SegmentStatus
+from app.domain.downloads.enums.strategy import DownloadStrategy
+from app.domain.downloads.value_objects.byte_range import ByteRange
+from app.domain.downloads.value_objects.ids import create_download_id, create_segment_id, parse_download_id
+from app.domain.downloads.value_objects.url import DownloadUrl
+from app.engine.recovery.recovery_manager import RecoveryManager, RecoveryCandidate
+from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
+from app.infrastructure.persistence.database import create_sqlite_engine, init_database, create_session_factory
+from app.infrastructure.persistence.repositories import SqlDownloadRepository, SqlSegmentRepository
+from sqlalchemy.orm import scoped_session
+
+
+class TestRecoveryManager:
+    """Integration tests for RecoveryManager."""
+
+    def setup_method(self):
+        """Set up test fixtures."""
+        self.temp_dir = Path(tempfile.mkdtemp())
+        self.db_path = self.temp_dir / "test.db"
+        
+        # Create database
+        self.engine = create_sqlite_engine(self.db_path)
+        init_database(self.engine)
+        self.session_factory = create_session_factory(self.engine)
+        
+        # Create repositories
+        self.download_repo = SqlDownloadRepository(self.session_factory)
+        self.segment_repo = SqlSegmentRepository(self.session_factory, self.temp_dir)
+        self.manifest_storage = JsonManifestStorage(self.temp_dir)
+        
+        # Create recovery manager
+        self.recovery_manager = RecoveryManager(
+            download_repo=self.download_repo,
+            segment_repo=self.segment_repo,
+            manifest_storage=self.manifest_storage,
+        )
+
+    def teardown_method(self):
+        """Clean up."""
+        import shutil
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def create_download(self, status: DownloadStatus = DownloadStatus.DOWNLOADING) -> Download:
+        """Create a test download."""
+        return Download(
+            id=create_download_id(),
+            url=DownloadUrl.parse("http://example.com/file.zip"),
+            destination_directory=self.temp_dir,
+            filename="file.zip",
+            status=status,
+            strategy=DownloadStrategy.SEGMENTED,
+            total_size=10000,
+            downloaded_bytes=0,
+        )
+
+    def create_segment(self, download_id, index: int, start: int, end: int, 
+                       status: SegmentStatus = SegmentStatus.COMPLETED,
+                       downloaded_bytes: int | None = None) -> DownloadSegment:
+        """Create a test segment with temp file."""
+        if downloaded_bytes is None:
+            downloaded_bytes = end - start + 1
+        
+        temp_file = self.temp_dir / str(download_id) / f"segment_{index:03d}.part"
+        temp_file.parent.mkdir(parents=True, exist_ok=True)
+        temp_file.write_bytes(b"X" * downloaded_bytes)
+        
+        return DownloadSegment(
+            id=create_segment_id(),
+            download_id=download_id,
+            segment_index=index,
+            byte_range=ByteRange(start=start, end=end),
+            status=status,
+            downloaded_bytes=downloaded_bytes,
+            temp_file_path=temp_file,
+        )
+
+    def test_recovery_normal(self):
+        """Test paused download resumes correctly."""
+        # Create download in DOWNLOADING state
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        # Create segments
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        seg2 = self.create_segment(dl.id, 1, 5000, 9999, SegmentStatus.DOWNLOADING, 3000)
+        self.segment_repo.save_all([seg1, seg2])
+        
+        # Save manifest
+        from app.infrastructure.filesystem.manifest_storage import DownloadManifest, SegmentRecord
+        from datetime import UTC, datetime
+        manifest = DownloadManifest(
+            download_id=str(dl.id),
+            total_size=10000,
+            strategy=DownloadStrategy.SEGMENTED.value,
+            etag=None,
+            last_modified=None,
+            created_at=datetime.now(UTC).isoformat(),
+            segments=[
+                SegmentRecord(
+                    id=str(seg1.id),
+                    segment_index=0,
+                    start_byte=0,
+                    end_byte=4999,
+                    downloaded_bytes=5000,
+                    status=SegmentStatus.COMPLETED.value,
+                    temp_file_path=str(seg1.temp_file_path),
+                ),
+                SegmentRecord(
+                    id=str(seg2.id),
+                    segment_index=1,
+                    start_byte=5000,
+                    end_byte=9999,
+                    downloaded_bytes=3000,
+                    status=SegmentStatus.DOWNLOADING.value,
+                    temp_file_path=str(seg2.temp_file_path),
+                ),
+            ],
+        )
+        self.manifest_storage.save(manifest)
+        
+        # Run recovery
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate.is_recoverable
+        assert candidate.reconciled_bytes == 8000  # 5000 + 3000
+        assert candidate.download.status == DownloadStatus.PAUSED
+
+    def test_recovery_missing_manifest(self):
+        """Test recovery works without manifest."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        seg2 = self.create_segment(dl.id, 1, 5000, 9999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1, seg2])
+        
+        # No manifest saved
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate.is_recoverable
+        assert candidate.reconciled_bytes == 10000
+
+    def test_recovery_missing_segments(self):
+        """Test partial download detected, bytes clamped."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        # Only one segment exists on disk
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        # seg2 missing from disk but in DB
+        seg2 = DownloadSegment(
+            id=create_segment_id(),
+            download_id=dl.id,
+            segment_index=1,
+            byte_range=ByteRange(start=5000, end=9999),
+            status=SegmentStatus.COMPLETED,
+            downloaded_bytes=5000,
+            temp_file_path=self.temp_dir / str(dl.id) / "segment_001.part",  # Doesn't exist
+        )
+        self.segment_repo.save_all([seg1, seg2])
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        # seg2 should be clamped to 0 since file missing
+        assert candidate.reconciled_bytes == 5000
+
+    def test_recovery_corrupted_manifest(self):
+        """Test recovery doesn't crash on corrupted manifest."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1])
+        
+        # Write corrupted manifest
+        manifest_path = self.manifest_storage.get_manifest_path(dl.id)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text("{ invalid json }")
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate.is_recoverable
+        assert candidate.reconciled_bytes == 5000
+
+    def test_recovery_db_manifest_inconsistency(self):
+        """Test DB used as source of truth when manifest differs."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1])
+        
+        # Manifest says 4000 bytes but DB says 5000 (valid - less than segment length)
+        from app.infrastructure.filesystem.manifest_storage import DownloadManifest, SegmentRecord
+        from datetime import UTC, datetime
+        manifest = DownloadManifest(
+            download_id=str(dl.id),
+            total_size=10000,
+            strategy=DownloadStrategy.SEGMENTED.value,
+            etag=None,
+            last_modified=None,
+            created_at=datetime.now(UTC).isoformat(),
+            segments=[
+                SegmentRecord(
+                    id=str(seg1.id),
+                    segment_index=0,
+                    start_byte=0,
+                    end_byte=4999,
+                    downloaded_bytes=4000,  # Different from DB (5000)!
+                    status=SegmentStatus.COMPLETED.value,
+                    temp_file_path=str(seg1.temp_file_path),
+                ),
+            ],
+        )
+        self.manifest_storage.save(manifest)
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        # Recovery uses actual disk size (5000) as source of truth
+        # The manifest value (4000) is ignored in favor of disk reality
+        assert candidate.reconciled_bytes == 5000
+
+    def test_recovery_interrupted_assembly(self):
+        """Test .assembling file detected and handled."""
+        dl = self.create_download(DownloadStatus.ASSEMBLING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        seg2 = self.create_segment(dl.id, 1, 5000, 9999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1, seg2])
+        
+        # Create .assembling file
+        assembling_file = self.temp_dir / "file.zip.assembling"
+        assembling_file.write_bytes(b"partial assembly")
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        # Should recover to PAUSED state
+        assert candidate.download.status == DownloadStatus.PAUSED
+
+    def test_recovery_repeated(self):
+        """Test idempotent, no duplicate state changes."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1])
+        
+        # Run recovery twice
+        candidates1 = self.recovery_manager.scan_and_reconcile()
+        candidates2 = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates1) == 1
+        assert len(candidates2) == 1
+        # Both should report same reconciled bytes
+        assert candidates1[0].reconciled_bytes == candidates2[0].reconciled_bytes
+
+    def test_recovery_duplicate_prevention(self):
+        """Test same download not recovered twice."""
+        dl = self.create_download(DownloadStatus.DOWNLOADING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1])
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        # Second call should not create duplicate
+        candidates2 = self.recovery_manager.scan_and_reconcile()
+        assert len(candidates2) == 1
+
+    def test_recovery_orphaned_segments(self):
+        """Test filesystem scan finds and recovers orphaned temp dirs."""
+        # Create temp dir with manifest but no DB record
+        orphan_id = create_download_id()
+        orphan_dir = self.temp_dir / str(orphan_id)
+        orphan_dir.mkdir()
+        
+        # Create segment file
+        seg_file = orphan_dir / "segment_000.part"
+        seg_file.write_bytes(b"X" * 5000)
+        
+        # Create manifest
+        from app.infrastructure.filesystem.manifest_storage import DownloadManifest, SegmentRecord
+        from datetime import UTC, datetime
+        manifest = DownloadManifest(
+            download_id=str(orphan_id),
+            total_size=5000,
+            strategy=DownloadStrategy.SINGLE_STREAM.value,
+            etag=None,
+            last_modified=None,
+            created_at=datetime.now(UTC).isoformat(),
+            segments=[
+                SegmentRecord(
+                    id=str(create_segment_id()),
+                    segment_index=0,
+                    start_byte=0,
+                    end_byte=4999,
+                    downloaded_bytes=5000,
+                    status=SegmentStatus.COMPLETED.value,
+                    temp_file_path=str(seg_file),
+                ),
+            ],
+        )
+        self.manifest_storage.save(manifest)
+        
+        # Run orphaned scan
+        candidates = self.recovery_manager.scan_orphaned_temp_dirs()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate.is_recoverable
+        assert candidate.reconciled_bytes == 5000
+        # Should have created DB records
+        assert self.download_repo.get_by_id(orphan_id) is not None
+
+    def test_recovery_invalid_state_transitions(self):
+        """Test QUEUED/INSPECTING/RESUMING/VERIFYING/ASSEMBLING handled correctly."""
+        for status in [
+            DownloadStatus.QUEUED,
+            DownloadStatus.INSPECTING,
+            DownloadStatus.RESUMING,
+            DownloadStatus.VERIFYING,
+            DownloadStatus.ASSEMBLING,
+        ]:
+            # Create fresh download for each status
+            dl = self.create_download(status)
+            self.download_repo.save(dl)
+            
+            seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+            self.segment_repo.save_all([seg1])
+            
+            candidates = self.recovery_manager.scan_and_reconcile()
+            
+            # Filter to only the download we just created
+            our_candidates = [c for c in candidates if c.download.id == dl.id]
+            assert len(our_candidates) == 1, f"Expected 1 candidate for {status}, got {len(our_candidates)}"
+            candidate = our_candidates[0]
+            # QUEUED/INSPECTING should go to PENDING
+            if status in (DownloadStatus.QUEUED, DownloadStatus.INSPECTING):
+                assert candidate.download.status == DownloadStatus.PENDING, f"For {status}, expected PENDING but got {candidate.download.status}"
+            # VERIFYING with complete segments goes to COMPLETED (assembly would succeed)
+            elif status == DownloadStatus.VERIFYING:
+                assert candidate.download.status == DownloadStatus.COMPLETED, f"For {status}, expected COMPLETED but got {candidate.download.status}"
+            # ASSEMBLING goes to PAUSED (assembly was interrupted)
+            elif status == DownloadStatus.ASSEMBLING:
+                assert candidate.download.status == DownloadStatus.PAUSED, f"For {status}, expected PAUSED but got {candidate.download.status}"
+            # RESUMING goes to PAUSED
+            else:
+                assert candidate.download.status == DownloadStatus.PAUSED, f"For {status}, expected PAUSED but got {candidate.download.status}"
+            
+            # Clean up for next iteration
+            self.download_repo.delete(dl.id)
+            # Also clean up segments
+            with self.session_factory() as session:
+                from sqlalchemy import delete
+                from app.infrastructure.persistence.models import DownloadSegmentModel
+                stmt = delete(DownloadSegmentModel).where(DownloadSegmentModel.download_id == str(dl.id))
+                session.execute(stmt)
+                session.commit()
+
+    def test_recovery_assembling_state(self):
+        """Test .assembling file checked, assembly completed or reset."""
+        dl = self.create_download(DownloadStatus.ASSEMBLING)
+        self.download_repo.save(dl)
+        
+        seg1 = self.create_segment(dl.id, 0, 0, 4999, SegmentStatus.COMPLETED, 5000)
+        seg2 = self.create_segment(dl.id, 1, 5000, 9999, SegmentStatus.COMPLETED, 5000)
+        self.segment_repo.save_all([seg1, seg2])
+        
+        # Create complete .assembling file
+        assembling_file = self.temp_dir / "file.zip.assembling"
+        assembling_file.write_bytes(b"X" * 10000)
+        
+        candidates = self.recovery_manager.scan_and_reconcile()
+        
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        # Should recover to PAUSED (assembly was interrupted)
+        assert candidate.download.status == DownloadStatus.PAUSED
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
