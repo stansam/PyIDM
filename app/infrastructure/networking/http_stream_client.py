@@ -63,6 +63,8 @@ class HttpStreamClient:
         probe_headers = dict(headers)
         probe_headers["Range"] = "bytes=0-0"
         with self._client.stream("GET", url, headers=probe_headers) as probe_resp:
+            if probe_resp.status_code >= 400 and probe_resp.status_code != 416:
+                probe_resp.raise_for_status()
             meta = HttpResponseMetadata.from_headers(
                 probe_resp.status_code, dict(probe_resp.headers), str(probe_resp.url)
             )

@@ -12,7 +12,7 @@ from app.domain.downloads.value_objects.progress import DownloadProgress
 class DownloadSignalEmitter(QObject):
     """Bridge between background worker threads and the PySide6 main UI thread."""
 
-    progress_updated = Signal(str, int, int, float, float)
+    progress_updated = Signal(str, object, object, float, float)
     status_changed = Signal(str, str)
     error_occurred = Signal(str, str)
     download_completed = Signal(str)

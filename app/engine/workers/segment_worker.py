@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable
 
 from app.domain.downloads.entities.segment import DownloadSegment
+from app.domain.downloads.value_objects.headers import HttpHeaders
 from app.domain.downloads.value_objects.ids import SegmentId
 from app.domain.downloads.value_objects.retry_policy import RetryPolicy
 from app.engine.monitoring.token_bucket import TokenBucket
@@ -28,6 +29,7 @@ class SegmentWorker:
         speed_limiter: TokenBucket | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
         retry_policy: RetryPolicy | None = None,
+        custom_headers: HttpHeaders | None = None,
     ) -> None:
         self.segment = segment
         self.url = url
@@ -38,6 +40,7 @@ class SegmentWorker:
         self.speed_limiter = speed_limiter
         self.chunk_size = chunk_size
         self.retry_policy = retry_policy or RetryPolicy()
+        self.custom_headers = custom_headers
         self._retry_coordinator = RetryCoordinator(cancel_event)
 
     def run(self) -> bool:
@@ -48,20 +51,27 @@ class SegmentWorker:
         assert self.segment.temp_file_path is not None
         self.segment.temp_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        mode = (
-            "r+b"
-            if self.segment.temp_file_path.exists() and self.segment.downloaded_bytes > 0
-            else "wb"
-        )
-        start_offset = self.segment.current_offset
         end_offset = self.segment.byte_range.end
-
-        if start_offset > end_offset:
-            self.segment.mark_completed()
-            return True
 
         attempt = 0
         while not self.cancel_event.is_set():
+            if self.segment.temp_file_path.exists():
+                actual_size = self.segment.temp_file_path.stat().st_size
+                if actual_size < self.segment.downloaded_bytes:
+                    self.segment.downloaded_bytes = actual_size
+            elif self.segment.downloaded_bytes > 0:
+                self.segment.downloaded_bytes = 0
+
+            start_offset = self.segment.current_offset
+            if start_offset > end_offset:
+                self.segment.mark_completed()
+                return True
+
+            mode = (
+                "r+b"
+                if self.segment.temp_file_path.exists() and self.segment.downloaded_bytes > 0
+                else "wb"
+            )
             try:
                 with open(self.segment.temp_file_path, mode) as f:
                     if mode == "r+b":
@@ -71,6 +81,7 @@ class SegmentWorker:
                         url=self.url,
                         start_byte=start_offset,
                         end_byte=end_offset,
+                        custom_headers=self.custom_headers,
                         chunk_size=self.chunk_size,
                     )
 
