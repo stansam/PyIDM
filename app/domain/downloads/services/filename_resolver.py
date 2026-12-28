@@ -11,6 +11,14 @@ from app.domain.downloads.value_objects.url import DownloadUrl
 # Regex matching invalid OS filename characters
 _INVALID_CHARS_RE = re.compile(r'[\\/*?:"<>|\x00-\x1f]')
 
+# Windows reserved device names - illegal as a base filename regardless of
+# extension (e.g. "NUL.txt" still refers to the NUL device), case-insensitive.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
 
 class FilenameResolver:
     """Sanitizes filenames and resolves duplicates in target directories."""
@@ -24,6 +32,11 @@ class FilenameResolver:
 
         if not cleaned:
             return "download.bin"
+
+        stem = Path(cleaned).stem
+        if stem.upper() in _WINDOWS_RESERVED_NAMES:
+            suffix = Path(cleaned).suffix
+            cleaned = f"{stem}_file{suffix}"
 
         # Truncate base name if needed to ensure max 255 chars
         if len(cleaned.encode("utf-8")) > 255:

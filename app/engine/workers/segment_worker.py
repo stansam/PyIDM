@@ -27,6 +27,7 @@ class SegmentWorker:
         pause_event: threading.Event,
         progress_callback: Callable[[SegmentId, int], None],
         speed_limiter: TokenBucket | None = None,
+        per_download_speed_limiter: TokenBucket | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
         retry_policy: RetryPolicy | None = None,
         custom_headers: HttpHeaders | None = None,
@@ -40,6 +41,7 @@ class SegmentWorker:
         self.pause_event = pause_event
         self.progress_callback = progress_callback
         self.speed_limiter = speed_limiter
+        self.per_download_speed_limiter = per_download_speed_limiter
         self.chunk_size = chunk_size
         self.retry_policy = retry_policy or RetryPolicy()
         self.custom_headers = custom_headers
@@ -101,6 +103,8 @@ class SegmentWorker:
 
                         if self.speed_limiter:
                             self.speed_limiter.consume(len(chunk))
+                        if self.per_download_speed_limiter:
+                            self.per_download_speed_limiter.consume(len(chunk))
 
                         f.write(chunk)
                         chunk_len = len(chunk)
@@ -119,8 +123,11 @@ class SegmentWorker:
                 if attempt > self.retry_policy.max_attempts:
                     raise
 
-                # Wait with backoff
-                if not self._retry_coordinator.wait_backoff(attempt, self.retry_policy):
+                # Wait with backoff, honoring a server-specified Retry-After when present
+                retry_after_sec = ErrorClassifier.extract_retry_after(exc)
+                if not self._retry_coordinator.wait_backoff(
+                    attempt, self.retry_policy, retry_after_sec=retry_after_sec
+                ):
                     return False
 
                 # Recalculate offset after retry

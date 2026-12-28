@@ -9,7 +9,7 @@
       "strict_min_version": "128.0"
     }
   },
-  "permissions": ["webRequest", "webNavigation", "contextMenus", "nativeMessaging"],
+  "permissions": ["webRequest", "webNavigation", "contextMenus", "nativeMessaging", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "scripts": ["background.js"]

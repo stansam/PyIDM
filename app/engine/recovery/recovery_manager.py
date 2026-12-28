@@ -199,6 +199,7 @@ class RecoveryManager:
         from app.domain.downloads.entities.download import Download
         from app.domain.downloads.entities.segment import DownloadSegment
         from app.domain.downloads.enums.download_status import DownloadStatus
+        from app.domain.downloads.enums.failure_category import FailureCategory
         from app.domain.downloads.enums.segment_status import SegmentStatus
         from app.domain.downloads.enums.strategy import DownloadStrategy
         from app.domain.downloads.value_objects.ids import parse_download_id, parse_segment_id
@@ -209,20 +210,30 @@ class RecoveryManager:
 
         download_id = parse_download_id(manifest.download_id)
 
-        # Create Download entity - use a placeholder URL since we don't have the original
-        # The actual URL would need to be recovered from elsewhere or user input
+        # We have no way to recover the original source URL from an orphaned
+        # temp dir + manifest alone, so this can never safely auto-resume: land
+        # it in FAILED with a clear message rather than PENDING with a bogus
+        # placeholder URL, which would otherwise silently fetch a real (if
+        # useless) page from example.com on an unattended resume. The user can
+        # use the existing "Refresh Link" action (Download.refresh_link()) to
+        # supply the real URL and continue from the recovered bytes.
         dl = Download(
             id=download_id,
             url=DownloadUrl.parse("http://example.com/placeholder"),  # Placeholder URL
             destination_directory=Path("."),  # Placeholder
             filename=manifest.download_id,  # Placeholder
-            status=DownloadStatus.PENDING,
+            status=DownloadStatus.FAILED,
             strategy=DownloadStrategy(manifest.strategy) if manifest.strategy else None,
             total_size=manifest.total_size,
             downloaded_bytes=0,
             etag=manifest.etag,
             last_modified=manifest.last_modified,
             created_at=datetime.fromisoformat(manifest.created_at.replace("Z", "+00:00")),
+            error_message=(
+                "Recovered after a crash; original URL could not be determined "
+                "— use Refresh Link to resume."
+            ),
+            error_category=FailureCategory.UNKNOWN,
         )
 
         # Create Segment entities
@@ -272,5 +283,8 @@ class RecoveryManager:
             download=dl,
             is_recoverable=all_parts_valid or reconciled_total > 0,
             reconciled_bytes=reconciled_total,
-            reason="Reconstructed from orphaned manifest and temp files",
+            reason=(
+                "Reconstructed from orphaned manifest and temp files; landed in FAILED "
+                "since the original URL is unknown — use Refresh Link to resume"
+            ),
         )

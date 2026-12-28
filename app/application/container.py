@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.application.download_registration_service import DownloadRegistrationService
 from app.application.signals.download_signals import DownloadSignalEmitter
 from app.domain.downloads.interfaces.repositories import (
     DownloadRepository,
@@ -73,6 +74,12 @@ class Container:
         self.queue_manager.start_queue(self.default_queue_id)
         self.queue_manager.start_scheduler()
         self.signal_emitter.download_completed.connect(lambda _id: self.queue_manager.tick())
+
+        self.download_registration_service = DownloadRegistrationService(
+            download_repo=self.download_repo,
+            queue_manager=self.queue_manager,
+            default_queue_id=self.default_queue_id,
+        )
 
     def save_settings(self, path: Path | None = None) -> None:
         """Persist the current in-memory settings to disk (BRIDGE-01)."""

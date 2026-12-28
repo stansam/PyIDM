@@ -25,12 +25,19 @@ from PySide6.QtWidgets import (
 from app.domain.downloads.enums.category import DownloadCategory
 from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.filename_resolver import FilenameResolver
+from app.domain.downloads.value_objects.headers import HttpHeaders
 from app.domain.downloads.value_objects.url import DownloadUrl
+from app.infrastructure.networking.http_stream_client import HttpStreamClient
 from app.presentation.icons import (
     IconColor,
     IconName,
     IconSize,
     get_icon_manager,
+)
+
+_PROBE_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 
 
@@ -51,19 +58,32 @@ class SizeProbeThread(QThread):
     """Background worker that actively queries HTTP headers or stream manifests for exact file size."""
 
     size_resolved = Signal(str, int)
+    content_type_resolved = Signal(str)
 
     def __init__(
         self,
         url: str,
+        http_client: HttpStreamClient,
         page_url: str | None = None,
         headers: dict[str, str] | None = None,
         cookies: str | None = None,
     ) -> None:
         super().__init__()
         self.url = url
+        self.http_client = http_client
         self.page_url = page_url
         self.custom_headers = headers or {}
         self.cookies = cookies or ""
+
+    def _build_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"User-Agent": _PROBE_USER_AGENT}
+        # S24B: Use custom headers from metadata
+        headers.update(self.custom_headers)
+        if self.cookies:
+            headers["Cookie"] = self.cookies
+        if self.page_url:
+            headers["Referer"] = self.page_url
+        return headers
 
     def run(self) -> None:
         try:
@@ -73,68 +93,36 @@ class SizeProbeThread(QThread):
                 self._probe_hls()
                 return
 
-            headers: dict[str, str] = {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            if self.isInterruptionRequested():
+                return
+
+            # CONF-05: reuse the shared, already-tested HttpStreamClient.inspect()
+            # (HEAD then a single-byte Range probe) instead of a second, weaker
+            # raw-httpx reimplementation of the same HEAD/Range logic.
+            try:
+                meta = self.http_client.inspect(self.url, HttpHeaders(self._build_headers()))
+            except Exception:
+                return
+
+            if self.isInterruptionRequested():
+                return
+
+            if meta.content_length and meta.content_length > 0:
+                self.size_resolved.emit(
+                    format_bytes_detailed(meta.content_length), meta.content_length
                 )
-            }
-            # S24B: Use custom headers from metadata
-            headers.update(self.custom_headers)
-            if self.cookies:
-                headers["Cookie"] = self.cookies
-            if self.page_url:
-                headers["Referer"] = self.page_url
-
-            with httpx.Client(follow_redirects=True, timeout=5.0, verify=False) as client:
-                # 2. Try HEAD request first
-                if self.isInterruptionRequested():
-                    return
-                try:
-                    resp = client.head(self.url, headers=headers)
-                    cl = resp.headers.get("content-length")
-                    if cl and cl.isdigit() and int(cl) > 0:
-                        size_bytes = int(cl)
-                        if not self.isInterruptionRequested():
-                            self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
-                        return
-                except Exception:
-                    pass
-
-                # 3. Fallback to Range GET request for byte 0
-                if self.isInterruptionRequested():
-                    return
-                try:
-                    range_headers = {**headers, "Range": "bytes=0-0"}
-                    resp = client.get(self.url, headers=range_headers)
-                    cr = resp.headers.get("content-range")
-                    if cr and "/" in cr:
-                        total_str = cr.split("/")[-1].strip()
-                        if total_str.isdigit() and int(total_str) > 0:
-                            size_bytes = int(total_str)
-                            if not self.isInterruptionRequested():
-                                self.size_resolved.emit(format_bytes_detailed(size_bytes), size_bytes)
-                            return
-                except Exception:
-                    pass
+            if meta.content_type:
+                # CONF-04: content_type is only known once this async probe
+                # resolves; let the dialog re-classify the category with it.
+                self.content_type_resolved.emit(meta.content_type)
         except Exception:
             pass
 
     def _probe_hls(self) -> None:
         try:
-            headers: dict[str, str] = {
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                )
-            }
-            headers.update(self.custom_headers)
-            if self.cookies:
-                headers["Cookie"] = self.cookies
-            if self.page_url:
-                headers["Referer"] = self.page_url
+            headers = self._build_headers()
 
-            with httpx.Client(follow_redirects=True, timeout=5.0, verify=False) as client:
+            with httpx.Client(follow_redirects=True, timeout=5.0) as client:
                 resp = client.get(self.url, headers=headers)
                 if resp.status_code == 200:
                     text = resp.text
@@ -173,6 +161,7 @@ class DownloadConfirmationDialog(QDialog):
     def __init__(
         self,
         url: str,
+        http_client: HttpStreamClient | None = None,
         suggested_filename: str | None = None,
         default_dir: Path | None = None,
         size_str: str | None = None,
@@ -185,11 +174,15 @@ class DownloadConfirmationDialog(QDialog):
         super().__init__(parent)
         self.icons = get_icon_manager()
         self.raw_url = url
+        self.http_client = http_client or HttpStreamClient()
         self.page_url = page_url
         self.metadata = metadata or {}
         self.selected_dir = default_dir or (Path.home() / "Downloads" / "PyIDM")
         self.start_immediately = True
         self._probe_thread: SizeProbeThread | None = None
+        # CONF-04: once the user picks a category themselves, the async probe's
+        # content-type-based reclassification must not overwrite their choice.
+        self._category_manually_changed = False
 
         self.setWindowTitle("Download File Info — PyIDM")
         self.setWindowIcon(self.icons.get(IconName.DOWNLOAD, IconColor.PRIMARY))
@@ -300,10 +293,15 @@ class DownloadConfirmationDialog(QDialog):
         for cat in DownloadCategory:
             self.category_combo.addItem(cat.value.capitalize(), cat)
         # Classify automatically
+        self._initial_name = initial_name
         detected_cat = CategoryClassifier.classify(None, initial_name)
         cat_idx = self.category_combo.findData(detected_cat)
         if cat_idx >= 0:
             self.category_combo.setCurrentIndex(cat_idx)
+        # Connected after the initial programmatic setCurrentIndex above, so
+        # only a real user interaction (or the one later setCurrentIndex call
+        # this flag itself guards) ever marks the category as manually chosen.
+        self.category_combo.currentIndexChanged.connect(self._on_category_manually_changed)
         details_layout.addWidget(self.category_combo)
 
         # S25B: Variant picker for HLS/DASH
@@ -370,15 +368,35 @@ class DownloadConfirmationDialog(QDialog):
                 headers_typed = {}
             cookies_str = str(cookies) if cookies else ""
             self._probe_thread = SizeProbeThread(
-                self.raw_url, page_url=self.page_url, headers=headers_typed, cookies=cookies_str
+                self.raw_url,
+                http_client=self.http_client,
+                page_url=self.page_url,
+                headers=headers_typed,
+                cookies=cookies_str,
             )
             self._probe_thread.size_resolved.connect(self._on_size_resolved)
+            self._probe_thread.content_type_resolved.connect(self._on_content_type_resolved)
             self._probe_thread.start()
 
     def _on_size_resolved(self, formatted_size: str, _size_bytes: int) -> None:
         """Dynamically update the size label when the exact byte count is retrieved."""
         self.size_label.setText(f"<b>{formatted_size}</b>")
         self.size_label.setStyleSheet("color: #4ade80;")
+
+    def _on_category_manually_changed(self) -> None:
+        self._category_manually_changed = True
+
+    def _on_content_type_resolved(self, content_type: str) -> None:
+        """CONF-04: re-classify the category once the async probe learns the
+        real content-type, unless the user has already picked one themselves."""
+        if self._category_manually_changed:
+            return
+        detected_cat = CategoryClassifier.classify(content_type, self._initial_name)
+        cat_idx = self.category_combo.findData(detected_cat)
+        if cat_idx >= 0 and cat_idx != self.category_combo.currentIndex():
+            self.category_combo.blockSignals(True)
+            self.category_combo.setCurrentIndex(cat_idx)
+            self.category_combo.blockSignals(False)
 
     def _on_browse(self) -> None:
         chosen = QFileDialog.getExistingDirectory(

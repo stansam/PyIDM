@@ -424,15 +424,15 @@ class TestJsonManifestStorage:
         """Test quota enforcement."""
         # Create storage with small quota
         storage = JsonManifestStorage(self.temp_dir, max_temp_size_gb=0.000001)  # ~1KB
-        
+
         manifest = self.create_manifest()
         # This should work (manifest is small)
         storage.save(manifest)
-        
+
         # Create a large file to exceed quota
         large_file = self.temp_dir / "large.bin"
         large_file.write_bytes(b"X" * 2000)  # 2KB
-        
+
         # Try to save another manifest - should trigger quota enforcement
         download_id2 = create_download_id()
         manifest2 = DownloadManifest(
@@ -441,12 +441,61 @@ class TestJsonManifestStorage:
             strategy=DownloadStrategy.SINGLE_STREAM.value,
             etag=None,
             last_modified=None,
-            created_at="2024-01-01T00:00:00Z",
+            created_at="2024-06-01T00:00:00Z",
             segments=[],
         )
-        
+
         # This might trigger quota enforcement
         storage.save(manifest2)
+
+    def test_quota_enforcement_deletes_old_terminal_download_via_plain_save(self):
+        """STORE-06 regression: max_temp_size_gb had no effect because nothing
+        ever called _enforce_quota(); a plain save() must now trigger it itself
+        once the temp dir is over quota, deleting old terminal-state downloads."""
+        storage = JsonManifestStorage(self.temp_dir, max_temp_size_gb=0.000001)  # ~1KB
+
+        # All segments COMPLETED (terminal) and old, so it's eligible for deletion.
+        old_manifest = self.create_manifest()
+        storage.save(old_manifest)
+        assert storage.load(self.download_id) is not None
+
+        # Push the temp dir over quota.
+        large_file = self.temp_dir / "large.bin"
+        large_file.write_bytes(b"X" * 2000)  # 2KB
+
+        new_download_id = create_download_id()
+        new_manifest = DownloadManifest(
+            download_id=str(new_download_id),
+            total_size=1000,
+            strategy=DownloadStrategy.SINGLE_STREAM.value,
+            etag=None,
+            last_modified=None,
+            created_at="2024-06-01T00:00:00Z",  # newer than old_manifest
+            # Still actively downloading (not terminal), so it must never be
+            # swept even if it were the oldest entry.
+            segments=[
+                SegmentRecord(
+                    id=str(create_segment_id()),
+                    segment_index=0,
+                    start_byte=0,
+                    end_byte=999,
+                    downloaded_bytes=200,
+                    status=SegmentStatus.DOWNLOADING.value,
+                    temp_file_path=str(
+                        self.temp_dir / str(new_download_id) / "segment_000.part"
+                    ),
+                ),
+            ],
+        )
+
+        # A plain save() must itself enforce the quota now, with no separate
+        # call to _enforce_quota() needed.
+        storage.save(new_manifest)
+
+        assert storage.load(self.download_id) is None
+        assert not (self.temp_dir / str(self.download_id)).exists()
+        # The just-saved, newer manifest must survive the sweep.
+        assert storage.load(new_download_id) is not None
 
 
 if __name__ == "__main__":

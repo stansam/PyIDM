@@ -32,6 +32,7 @@ from app.domain.downloads.services.filename_resolver import FilenameResolver
 from app.domain.downloads.value_objects.headers import HttpHeaders
 from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
+from app.domain.exceptions.domain_errors import DuplicateDownloadError
 from app.infrastructure.system.clipboard_monitor import ClipboardMonitor
 from app.presentation.delegates.segmented_progress_delegate import (
     SegmentedProgressBarDelegate,
@@ -152,6 +153,10 @@ class MainWindow(QMainWindow):
             self._on_browser_download_requested
         )
         self.container.signal_emitter.download_added.connect(self._on_download_added)
+        self.container.signal_emitter.error_occurred.connect(self._on_download_error)
+        self.container.signal_emitter.segment_progress_updated.connect(
+            self.table_model.update_segment_progress
+        )
 
         # Setup Clipboard Monitor
         if self.container.settings.enable_clipboard_monitor:
@@ -355,32 +360,68 @@ class MainWindow(QMainWindow):
         if dl is not None:
             self._register_and_enqueue(dl)
 
-    def _register_and_enqueue(self, dl: Download, interactive: bool = True) -> None:
+    def _register_and_enqueue(self, dl: Download, interactive: bool = True) -> Download | None:
         """Persist a new download and hand it to the queue scheduler instead of
-        starting it directly, so the global concurrency limit is respected.
+        starting it directly, so the global concurrency limit is respected
+        (ARCH-04: delegates to the shared DownloadRegistrationService so this
+        logic stays in sync with the browser REST API and native-messaging
+        entry points).
+
+        `dl` is a locally-built draft entity (its filename already finalized
+        by whichever dialog produced it, so filename resolution is skipped
+        here); the actually-registered Download is returned, which callers
+        must use for its id, since the service assigns a fresh one. Returns
+        None if an interactive duplicate prompt was declined.
 
         When `interactive` is False (the no-confirmation-dialog browser path, which
         must stay non-blocking), a colliding destination is allowed through rather
         than popping a dialog with no one necessarily there to answer it.
         """
-        if interactive:
-            duplicate = self._actions_ctrl.find_active_duplicate(
-                self.container.download_repo, dl.destination_directory, dl.filename
+        service = self.container.download_registration_service
+        try:
+            registered = service.register(
+                dl.url,
+                dl.filename,
+                dl.destination_directory,
+                connection_count=dl.connection_count,
+                custom_headers=dl.custom_headers,
+                category=dl.category,
+                media_type=dl.media_type,
+                variant=dl.variant,
+                companion_audio_url=dl.companion_audio_url,
+                is_live=dl.is_live,
+                codecs=dl.codecs,
+                resolve_filename=False,
+                interactive_duplicate_check=interactive,
             )
-            if duplicate is not None:
-                reply = QMessageBox.question(
-                    self,
-                    "Duplicate Download",
-                    f"'{dl.filename}' is already queued or downloading to this folder.\n\n"
-                    "Add another copy anyway?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                if reply != QMessageBox.StandardButton.Yes:
-                    return
+        except DuplicateDownloadError:
+            reply = QMessageBox.question(
+                self,
+                "Duplicate Download",
+                f"'{dl.filename}' is already queued or downloading to this folder.\n\n"
+                "Add another copy anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return None
+            registered = service.register(
+                dl.url,
+                dl.filename,
+                dl.destination_directory,
+                connection_count=dl.connection_count,
+                custom_headers=dl.custom_headers,
+                category=dl.category,
+                media_type=dl.media_type,
+                variant=dl.variant,
+                companion_audio_url=dl.companion_audio_url,
+                is_live=dl.is_live,
+                codecs=dl.codecs,
+                resolve_filename=False,
+                interactive_duplicate_check=False,
+            )
 
-        self.container.download_repo.save(dl)
-        self.container.queue_manager.enqueue(dl.id, self.container.default_queue_id)
         self._refresh_downloads()
+        return registered
 
     def _on_browser_download_requested(
         self,
@@ -401,6 +442,7 @@ class MainWindow(QMainWindow):
         if self.container.settings.show_browser_download_dialog:
             dialog = DownloadConfirmationDialog(
                 url=url_str,
+                http_client=self.container.http_client,
                 suggested_filename=filename_str or None,
                 default_dir=self.container.settings.download_dir,
                 size_str=size_str or None,
@@ -460,10 +502,12 @@ class MainWindow(QMainWindow):
                     is_live=bool(returned_metadata.get("is_live")),
                     codecs=codecs_val if isinstance(codecs_val, str) else None,
                 )
-                self._register_and_enqueue(dl)
+                registered = self._register_and_enqueue(dl)
+                if registered is None:
+                    return
                 # S28A: Emit confirmed signal for synchronous API wait
                 self.container.signal_emitter.browser_download_confirmed.emit(
-                    "accepted", str(dl.id), final_url, final_name, str(dest_dir), conns
+                    "accepted", str(registered.id), final_url, final_name, str(dest_dir), conns
                 )
             else:
                 # User cancelled
@@ -491,13 +535,12 @@ class MainWindow(QMainWindow):
             companion_audio_val = metadata.get("companion_audio_url")
             codecs_val = metadata.get("codecs")
 
-            dl = Download(
-                id=create_download_id(),
-                url=url,
-                destination_directory=self.container.settings.download_dir,
-                filename=final_name,
-                custom_headers=headers,
+            self.container.download_registration_service.register(
+                url,
+                final_name,
+                self.container.settings.download_dir,
                 connection_count=connections or self.container.settings.default_connections,
+                custom_headers=headers,
                 category=CategoryClassifier.classify(
                     media_type_val if isinstance(media_type_val, str) else None, final_name
                 ),
@@ -508,8 +551,10 @@ class MainWindow(QMainWindow):
                 else None,
                 is_live=bool(metadata.get("is_live")),
                 codecs=codecs_val if isinstance(codecs_val, str) else None,
+                resolve_filename=False,
+                interactive_duplicate_check=False,
             )
-            self._register_and_enqueue(dl, interactive=False)
+            self._refresh_downloads()
 
     def _on_clipboard_url_detected(self, detected_url: str) -> None:
         """Invoked when user copies an HTTP/HTTPS URL with active clipboard monitor."""
@@ -674,3 +719,6 @@ class MainWindow(QMainWindow):
 
     def _on_download_added(self, _download_id: str) -> None:
         self._refresh_downloads()
+
+    def _on_download_error(self, _download_id: str, error_message: str) -> None:
+        self._status_bar_comp.set_status(f"Download failed: {error_message}")

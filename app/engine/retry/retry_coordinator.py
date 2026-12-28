@@ -4,21 +4,54 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 
 from app.domain.downloads.enums.failure_category import FailureCategory
 from app.domain.downloads.value_objects.retry_policy import RetryPolicy
-from app.domain.exceptions.domain_errors import ResourceChangedError
+from app.domain.exceptions.domain_errors import RangeNotSupportedError, ResourceChangedError
 
 
 class ErrorClassifier:
     """Categorizes exceptions into FailureCategory for retry determination."""
 
     @staticmethod
+    def extract_retry_after(exc: Exception) -> float | None:
+        """Return the server-requested retry delay in seconds, per RFC 9110 §10.2.3.
+
+        Handles both Retry-After grammars: delay-seconds (a plain integer) and
+        HTTP-date. Returns None when the exception isn't a 429 HTTPStatusError,
+        the header is absent, or its value doesn't parse as either grammar.
+        """
+        if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 429:
+            return None
+
+        value = exc.response.headers.get("Retry-After")
+        if not value:
+            return None
+
+        value = value.strip()
+        if value.isdigit():
+            return float(value)
+
+        try:
+            target = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        delay = (target - datetime.now(UTC)).total_seconds()
+        return max(0.0, delay)
+
+    @staticmethod
     def classify(exc: Exception) -> FailureCategory:
         if isinstance(exc, ResourceChangedError):
             return FailureCategory.RESOURCE_CHANGED
+        if isinstance(exc, RangeNotSupportedError):
+            return FailureCategory.RANGE_NOT_SUPPORTED
         if isinstance(
             exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, TimeoutError)
         ):

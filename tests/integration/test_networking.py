@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.domain.exceptions.domain_errors import ResourceChangedError
+from app.domain.exceptions.domain_errors import RangeNotSupportedError, ResourceChangedError
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
 from tests.fixtures.mock_http_server import MockHttpHandler, MockHttpServer
 
@@ -87,4 +87,44 @@ def test_stream_range_does_not_send_if_range_from_byte_zero() -> None:
 
         client.close()
     finally:
+        server.stop()
+
+
+def test_stream_range_raises_range_not_supported_when_server_ignores_range_for_a_partial_segment() -> None:
+    # A multi-segment download's segment 0 requests only a slice of the file
+    # (start_byte == 0, but end_byte short of the last byte). If the server
+    # ignores Range entirely and returns the full body as 200, the worker
+    # would otherwise write the whole file into this one small segment.
+    server = MockHttpServer()
+    server.start()
+    MockHttpHandler.support_ranges = False
+    try:
+        client = HttpStreamClient()
+        stream = client.stream_range(server.url, start_byte=0, end_byte=999)
+        with pytest.raises(RangeNotSupportedError):
+            list(stream)
+
+        client.close()
+    finally:
+        MockHttpHandler.support_ranges = True
+        server.stop()
+
+
+def test_stream_range_single_segment_full_file_200_is_not_mistaken_for_unsupported_range() -> None:
+    # A legitimate single-segment download requests [0, total-1]. Even if the
+    # server has no Range support and answers 200, the body size matches the
+    # requested size exactly, so this must succeed rather than raise.
+    server = MockHttpServer()
+    server.start()
+    MockHttpHandler.support_ranges = False
+    try:
+        client = HttpStreamClient()
+        total = len(MockHttpHandler.payload)
+        chunks = list(client.stream_range(server.url, start_byte=0, end_byte=total - 1))
+        data = b"".join(chunks)
+        assert data == MockHttpHandler.payload
+
+        client.close()
+    finally:
+        MockHttpHandler.support_ranges = True
         server.stop()

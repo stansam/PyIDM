@@ -165,7 +165,7 @@ uv run ruff format .
 
 ---
 
-## 6. Project Architecture Overview
+## 7. Project Architecture Overview
 
 ```text
 PyIDM/
@@ -184,6 +184,6 @@ PyIDM/
 
 ---
 
-## 7. License
+## 8. License
 
 Distributed under the MIT License. See `LICENSE` for details.

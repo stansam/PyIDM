@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMessageBox, QWidget
 
+from app.application.download_registration_service import DownloadRegistrationService
 from app.domain.downloads.entities.download import Download
-from app.domain.downloads.enums.download_status import DownloadStatus
 from app.domain.downloads.interfaces.repositories import DownloadRepository, SegmentRepository
 from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
@@ -65,19 +65,14 @@ class DownloadActionsController:
     ) -> Download | None:
         """Find an existing non-terminal download that targets the same final path.
 
-        Two concurrent orchestrators writing to the same destination file would
-        corrupt each other's output, so callers should confirm with the user
-        before adding a second download that collides with an active/pending one.
+        Delegates to `DownloadRegistrationService` (ARCH-04), whose Qt-free
+        module holds the canonical implementation so server.py/native_host.py
+        can reuse it too; kept here as a thin wrapper so existing call sites
+        and tests in this (Qt-importing) module are unaffected.
         """
-        target = destination_directory / filename
-        for existing in repo.get_all():
-            if existing.final_path == target and existing.status not in (
-                DownloadStatus.COMPLETED,
-                DownloadStatus.CANCELLED,
-                DownloadStatus.FAILED,
-            ):
-                return existing
-        return None
+        return DownloadRegistrationService.find_active_duplicate(
+            repo, destination_directory, filename
+        )
 
     @staticmethod
     def prompt_confirm_delete(parent: QWidget, filename: str) -> bool:

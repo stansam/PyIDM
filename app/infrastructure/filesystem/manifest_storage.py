@@ -52,8 +52,8 @@ def _validate_uuid(value: str, field_name: str) -> None:
     """Validate that a string is a valid UUID."""
     try:
         uuid.UUID(value)
-    except ValueError:
-        raise ValueError(f"Invalid UUID format for {field_name}: {value}")
+    except ValueError as e:
+        raise ValueError(f"Invalid UUID format for {field_name}: {value}") from e
 
 
 def _validate_non_negative_int(value: int, field_name: str) -> None:
@@ -66,24 +66,29 @@ def _validate_segment_status(value: str) -> None:
     """Validate that a string is a valid SegmentStatus."""
     try:
         SegmentStatus(value)
-    except ValueError:
-        raise ValueError(f"Invalid segment status: {value}. Valid values: {[s.value for s in SegmentStatus]}")
+    except ValueError as e:
+        raise ValueError(
+            f"Invalid segment status: {value}. Valid values: {[s.value for s in SegmentStatus]}"
+        ) from e
 
 
 def _validate_download_strategy(value: str) -> None:
     """Validate that a string is a valid DownloadStrategy."""
     try:
         DownloadStrategy(value)
-    except ValueError:
-        raise ValueError(f"Invalid download strategy: {value}. Valid values: {[s.value for s in DownloadStrategy]}")
+    except ValueError as e:
+        raise ValueError(
+            f"Invalid download strategy: {value}. "
+            f"Valid values: {[s.value for s in DownloadStrategy]}"
+        ) from e
 
 
 def _validate_iso_datetime(value: str, field_name: str) -> None:
     """Validate that a string is a valid ISO format datetime."""
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        raise ValueError(f"Invalid ISO datetime format for {field_name}: {value}")
+    except ValueError as e:
+        raise ValueError(f"Invalid ISO datetime format for {field_name}: {value}") from e
 
 
 def _validate_temp_file_path(path: str | None, temp_base_dir: Path) -> None:
@@ -96,7 +101,7 @@ def _validate_temp_file_path(path: str | None, temp_base_dir: Path) -> None:
         if not resolved_path.is_relative_to(resolved_base):
             raise ValueError(f"Path traversal attempt: {path} not within {temp_base_dir}")
     except Exception as e:
-        raise ValueError(f"Invalid temp_file_path: {path} - {e}")
+        raise ValueError(f"Invalid temp_file_path: {path} - {e}") from e
 
 
 def _validate_segment_record(data: dict, temp_base_dir: Path) -> SegmentRecord:
@@ -314,6 +319,12 @@ class JsonManifestStorage:
         finally:
             if lock_file:
                 self._release_lock(lock_file)
+
+        # STORE-06: max_temp_size_gb had no effect because nothing ever called
+        # _enforce_quota(). Cheap check first (file-size scan only, no manifest
+        # parsing) so the common in-budget case stays fast on every save().
+        if not self._check_quota():
+            self._enforce_quota()
 
     def load(self, download_id: DownloadId) -> DownloadManifest | None:
         path = self.get_manifest_path(download_id)

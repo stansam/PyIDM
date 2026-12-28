@@ -342,6 +342,12 @@ class TestRecoveryManager:
         assert candidate.reconciled_bytes == 5000
         # Should have created DB records
         assert self.download_repo.get_by_id(orphan_id) is not None
+        # STORE-02: the real URL is unknown from a temp dir + manifest alone, so
+        # this must land in FAILED with a clear message, never a silently
+        # auto-resumable PENDING row pointed at a placeholder URL.
+        assert candidate.download.status == DownloadStatus.FAILED
+        assert candidate.download.error_message is not None
+        assert "Refresh Link" in candidate.download.error_message
 
     def test_recovery_invalid_state_transitions(self):
         """Test QUEUED/INSPECTING/RESUMING/VERIFYING/ASSEMBLING handled correctly."""
@@ -473,6 +479,95 @@ def test_store_01_crash_during_verifying_recovers_safely_and_self_heals_on_resum
 
         # A plain resume (no special recovery-aware code) now actually assembles
         # and validates the file for real before it can become COMPLETED.
+        http_client = HttpStreamClient()
+        orchestrator = DownloadOrchestrator(
+            download=recovered,
+            download_repo=dl_repo,
+            segment_repo=seg_repo,
+            manifest_storage=manifest_storage,
+            http_client=http_client,
+        )
+        result = orchestrator.run()
+
+        assert result is True
+        assert recovered.status == DownloadStatus.COMPLETED
+        assert recovered.final_path.read_bytes() == MockHttpHandler.payload
+
+        http_client.close()
+    finally:
+        server.stop()
+
+
+def test_store_02_orphaned_temp_dir_lands_in_failed_and_refresh_link_then_resumes(
+    tmp_path: Path,
+) -> None:
+    """STORE-02 regression: an orphaned temp dir + manifest with no DB record and
+    no known URL must land in FAILED (not a silently-resumable PENDING pointed at
+    a placeholder URL), and Refresh Link + Resume must be able to complete it once
+    the user supplies the real URL."""
+    server = MockHttpServer()
+    server.start()
+    try:
+        db_path = tmp_path / "test.db"
+        engine = create_sqlite_engine(db_path)
+        init_database(engine)
+        session_factory = create_session_factory(engine)
+
+        dl_repo = SqlDownloadRepository(session_factory)
+        seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+        manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+        payload_len = len(MockHttpHandler.payload)
+        orphan_id = create_download_id()
+        temp_dir = manifest_storage.get_manifest_path(orphan_id).parent
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        seg_file = temp_dir / "segment_000.part"
+        seg_file.write_bytes(MockHttpHandler.payload)
+
+        from datetime import UTC, datetime
+
+        from app.infrastructure.filesystem.manifest_storage import (
+            DownloadManifest,
+            SegmentRecord,
+        )
+
+        manifest = DownloadManifest(
+            download_id=str(orphan_id),
+            total_size=payload_len,
+            strategy=DownloadStrategy.SINGLE_STREAM.value,
+            etag=None,
+            last_modified=None,
+            created_at=datetime.now(UTC).isoformat(),
+            segments=[
+                SegmentRecord(
+                    id=str(create_segment_id()),
+                    segment_index=0,
+                    start_byte=0,
+                    end_byte=payload_len - 1,
+                    downloaded_bytes=payload_len,
+                    status=SegmentStatus.COMPLETED.value,
+                    temp_file_path=str(seg_file),
+                ),
+            ],
+        )
+        manifest_storage.save(manifest)
+
+        recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+        candidates = recovery.scan_orphaned_temp_dirs()
+
+        assert len(candidates) == 1
+        recovered = candidates[0].download
+        assert recovered.status == DownloadStatus.FAILED
+        assert recovered.error_message is not None
+
+        # User supplies the real URL via Refresh Link, then resumes. Also fix up
+        # the placeholder destination (a real "Refresh Link" flow would prompt
+        # for this too) so the test doesn't write into the repo's cwd.
+        recovered.refresh_link(DownloadUrl.parse(server.url))
+        recovered.destination_directory = tmp_path
+        recovered.filename = "recovered.bin"
+        dl_repo.save(recovered)
+
         http_client = HttpStreamClient()
         orchestrator = DownloadOrchestrator(
             download=recovered,

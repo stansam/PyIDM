@@ -181,14 +181,16 @@ All messages over standard I/O use the 4-byte native/little-endian binary length
 
 $$\text{Frame} = [\text{uint32 length (4 bytes)}] + [\text{JSON string in UTF-8}]$$
 
-### 6.1 `GET_STATUS` (Ping / Health Check)
+### 6.1 `PING` (Ping / Health Check)
 **Sent by Extension:**
 ```json
 {
-  "type": "GET_STATUS",
+  "type": "PING",
   "request_id": "req-1"
 }
 ```
+`GET_STATUS` is also accepted as an alias for the same request, but the extension itself always sends `PING`.
+
 **Response from PyIDM:**
 ```json
 {
@@ -197,6 +199,7 @@ $$\text{Frame} = [\text{uint32 length (4 bytes)}] + [\text{JSON string in UTF-8}
   "status": "ready",
   "app": "PyIDM",
   "version": "0.1.0",
+  "desktop_running": true,
   "active_downloads": 2
 }
 ```
@@ -298,4 +301,4 @@ PyIDM Native Messaging Registration Status:
 ## Node 2: Browser-to-Desktop Bridge
 
 - **Request ID & Idempotency**: `service_worker.js` generates a unique `request_id` per `START_DOWNLOAD` message, `native_host.py` forwards `request_id` in the JSON payload to `POST /api/v1/downloads`, and `server.py` (`AddDownloadPayload`) caches recent `request_id` responses for 30 seconds to prevent duplicate dialogs or downloads on retries.
-- **Security**: Local HTTP API enforces `127.0.0.1:{api_port}` / `localhost:{api_port}` `Host` header validation, `X-PyIDM-API-Key` constant-time comparison, and strict extension-origin CORS.
+- **Security**: Local HTTP API enforces `127.0.0.1:{api_port}` / `localhost:{api_port}` `Host` header validation, `X-PyIDM-Key` constant-time comparison, and strict extension-origin CORS.

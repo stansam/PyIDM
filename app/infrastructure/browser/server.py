@@ -15,10 +15,8 @@ from pydantic import BaseModel
 from PySide6.QtCore import Qt
 
 from app.application.container import Container
-from app.domain.downloads.entities.download import Download
-from app.domain.downloads.services.filename_resolver import FilenameResolver
+from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.value_objects.headers import HttpHeaders
-from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.shared.constants import API_KEY_HEADER_NAME
 
@@ -197,23 +195,32 @@ def create_browser_api_app(container: Container) -> FastAPI:
         if payload.cookies and not custom_h.get("cookie"):
             custom_h = custom_h.with_header("Cookie", payload.cookies)
 
-        existing_names = {d.filename for d in container.download_repo.get_all()}
-        filename = FilenameResolver.resolve(payload.filename, url, existing_names)
-
-        download = Download(
-            id=create_download_id(),
-            url=url,
-            destination_directory=container.settings.download_dir,
-            filename=filename,
-            custom_headers=custom_h,
+        # ARCH-04: go through the shared registration service so this path
+        # carries the same rich metadata and queue-manager registration as
+        # the dialog-confirmed path above, instead of dropping it.
+        download = container.download_registration_service.register(
+            url,
+            payload.filename,
+            container.settings.download_dir,
             connection_count=container.settings.default_connections,
+            custom_headers=custom_h,
+            category=CategoryClassifier.classify(payload.media_type, payload.filename or ""),
+            media_type=payload.media_type,
+            variant=payload.variant,
+            companion_audio_url=payload.companion_audio_url,
+            is_live=bool(payload.is_live),
+            codecs=payload.codecs,
+            interactive_duplicate_check=False,
         )
-
-        container.download_repo.save(download)
         container.signal_emitter.download_added.emit(str(download.id))
-        container.download_manager.start_download(download.id)
 
-        return {"status": "enqueued", "download_id": str(download.id), "filename": filename}
+        resp = {"status": "enqueued", "download_id": str(download.id), "filename": download.filename}
+        if payload.request_id:
+            # BRIDGE-02: populate the idempotency cache here too, matching the
+            # dialog-required branch above, so a retried request on this path
+            # also gets deduplicated instead of silently creating a duplicate.
+            _recent_requests[payload.request_id] = (time.monotonic(), resp)
+        return resp
 
     return app
 

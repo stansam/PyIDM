@@ -15,6 +15,7 @@ class DownloadSignalEmitter(QObject):
     progress_updated = Signal(str, object, object, float, float)
     status_changed = Signal(str, str)
     error_occurred = Signal(str, str)
+    segment_progress_updated = Signal(str, str, int, int)
     download_completed = Signal(str)
     # S11: Extended signal with full metadata
     browser_download_requested = Signal(str, str, str, str, int, dict)
@@ -34,9 +35,11 @@ class DownloadSignalEmitter(QObject):
         )
 
     def report_segment_progress(
-        self, download_id: DownloadId, segment_id: SegmentId, bytes_written: int
+        self, download_id: DownloadId, segment_id: SegmentId, downloaded_bytes: int, total_bytes: int
     ) -> None:
-        pass
+        self.segment_progress_updated.emit(
+            str(download_id), str(segment_id), downloaded_bytes, total_bytes
+        )
 
     def report_status_change(self, download_id: DownloadId, new_status: DownloadStatus) -> None:
         self.status_changed.emit(str(download_id), new_status.value)

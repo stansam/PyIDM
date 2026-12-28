@@ -1,21 +1,25 @@
 # Pyrefly configuration for PyIDM project
-# https://pyrefly.org/docs/configuration
-
-[tool.pyrefly]
-# Project root
-project_root = "."
+# https://pyrefly.org/en/docs/configuration/
+#
+# Keys must be top-level (no [tool.pyrefly] wrapper) in a standalone
+# pyrefly.toml - that nesting is only for embedding config inside
+# pyproject.toml. Previously this file used both the wrong nesting and
+# underscored mypy/pyright-style key names (e.g. src, strict, exclude),
+# none of which pyrefly recognizes; it silently fell back to its own
+# defaults and type-checked the whole repo instead of honoring any of
+# this. Verified via `pyrefly dump-config` showing "Extra keys found".
 
 # Source directories to check
-src = ["app", "tests"]
+project-includes = ["app", "tests"]
 
 # Python version target
-python_version = "3.11"
+python-version = "3.11"
 
-# Type checking strictness
-strict = true
+# Pyrefly's strict preset (not the same bundle as mypy's strict = true)
+preset = "strict"
 
-# Ignore missing imports for specific modules
-ignore_missing_imports = [
+# Treat these modules as untyped (Any) only when their stubs can't be found
+ignore-missing-imports = [
     "qtawesome.*",
     "PySide6.*",
     "sqlalchemy.*",
@@ -26,7 +30,7 @@ ignore_missing_imports = [
 ]
 
 # Exclude patterns
-exclude = [
+project-excludes = [
     "**/__pycache__/**",
     "**/.venv/**",
     "**/venv/**",
@@ -38,13 +42,3 @@ exclude = [
     "docs/**",
     "temp/**",
 ]
-
-# Report settings
-report_unused_ignores = true
-report_unused_excludes = true
-
-# Error codes to ignore (if needed)
-# ignore_error_codes = []
-
-# Enable experimental features
-# experimental = false

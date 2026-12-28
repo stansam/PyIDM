@@ -97,3 +97,52 @@ def test_sqlite_persistence_crud(tmp_path: Path) -> None:
     assert dl_repo.get_by_id(dl_id) is None
     # Verify segments cascade deleted
     assert len(seg_repo.get_by_download_id(dl_id)) == 0
+
+
+def test_update_segment_persists_temp_file_path(tmp_path: Path) -> None:
+    """STORE-03: update_segment()/update_segments_batch() must persist temp_file_path,
+    not just downloaded_bytes/status/retry_count, or manifest-reconciliation logic that
+    depends on it silently loses the value on the next load."""
+    db_file = tmp_path / "test_pyidm.db"
+    engine = create_sqlite_engine(db_file)
+    init_database(engine)
+    session_factory = create_session_factory(engine)
+
+    temp_base_dir = tmp_path / ".pyidm_temp"
+    seg_repo = SqlSegmentRepository(session_factory, temp_base_dir)
+
+    dl_id = create_download_id()
+    download = Download(
+        id=dl_id,
+        url=DownloadUrl.parse("https://example.com/file.bin"),
+        destination_directory=tmp_path,
+        filename="file.bin",
+    )
+    SqlDownloadRepository(session_factory).save(download)
+
+    seg = DownloadSegment(
+        id=create_segment_id(),
+        download_id=dl_id,
+        segment_index=0,
+        byte_range=ByteRange(start=0, end=999),
+    )
+    seg_repo.save_all([seg])
+    assert seg_repo.get_by_download_id(dl_id)[0].temp_file_path is None
+
+    part_dir = temp_base_dir / str(dl_id)
+    part_dir.mkdir(parents=True, exist_ok=True)
+    part_path = part_dir / "segment_000.part"
+    part_path.touch()
+
+    seg.temp_file_path = part_path
+    seg_repo.update_segment(seg)
+    refetched = seg_repo.get_by_download_id(dl_id)[0]
+    assert refetched.temp_file_path == part_path
+
+    # Same contract for the batch update path.
+    other_path = part_dir / "segment_000_batch.part"
+    other_path.touch()
+    seg.temp_file_path = other_path
+    seg_repo.update_segments_batch([seg])
+    refetched_batch = seg_repo.get_by_download_id(dl_id)[0]
+    assert refetched_batch.temp_file_path == other_path

@@ -7,7 +7,7 @@ from collections.abc import Iterator
 import httpx
 
 from app.domain.downloads.value_objects.headers import HttpHeaders
-from app.domain.exceptions.domain_errors import ResourceChangedError
+from app.domain.exceptions.domain_errors import RangeNotSupportedError, ResourceChangedError
 from app.infrastructure.networking.response_metadata import HttpResponseMetadata
 from app.shared.constants import (
     DEFAULT_CHUNK_SIZE_BYTES,
@@ -104,6 +104,12 @@ class HttpStreamClient:
         the one those bytes were recorded against. A 200 response then means the
         resource changed (or ranges aren't honored) and is raised rather than
         silently written at the wrong offset.
+
+        A segment starting at byte 0 can legitimately receive a 200 (e.g. a
+        single-segment full-file download), but if the response body is larger
+        than the requested range, the server ignored the Range header outright
+        — raised as RangeNotSupportedError rather than letting a multi-segment
+        worker write the entire file into its own slice of the assembly.
         """
         headers = custom_headers.to_dict() if custom_headers else {}
         headers["Range"] = f"bytes={start_byte}-{end_byte}"
@@ -114,8 +120,17 @@ class HttpStreamClient:
                 headers["If-Range"] = last_modified
 
         with self._client.stream("GET", url, headers=headers) as response:
-            if start_byte > 0 and response.status_code == 200:
-                raise ResourceChangedError(url)
+            if response.status_code == 200:
+                if start_byte > 0:
+                    raise ResourceChangedError(url)
+                requested_bytes = end_byte - start_byte + 1
+                content_length = response.headers.get("content-length")
+                if (
+                    content_length is not None
+                    and content_length.isdigit()
+                    and int(content_length) > requested_bytes
+                ):
+                    raise RangeNotSupportedError(url)
             response.raise_for_status()
             for chunk in response.iter_bytes(chunk_size=chunk_size):
                 if chunk:

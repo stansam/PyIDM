@@ -43,6 +43,34 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         # Calculate progress ratio - S36B: Use progress_ratio property
         ratio = download.progress_ratio
 
+        color = self.COLOR_DEFAULT
+        if download.status == DownloadStatus.COMPLETED:
+            color = self.COLOR_COMPLETED
+        elif download.status in (
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.INSPECTING,
+            DownloadStatus.ASSEMBLING,
+            DownloadStatus.VERIFYING,
+        ):
+            color = self.COLOR_DOWNLOADING
+        elif download.status in (
+            DownloadStatus.PAUSED,
+            DownloadStatus.PAUSING,
+            DownloadStatus.QUEUED,
+        ):
+            color = self.COLOR_PAUSED
+        elif download.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
+            color = self.COLOR_FAILED
+
+        # UI-03: per-segment ratios, when the model has live data for this
+        # download's active segments. Falls back to the single aggregate bar
+        # below for single-connection downloads or before the first chunk
+        # of any segment has arrived.
+        segment_ratios: list[float] = []
+        model = index.model()
+        if model is not None and hasattr(model, "get_segment_progress"):
+            segment_ratios = model.get_segment_progress(str(download.id))
+
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -67,33 +95,16 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         painter.setBrush(self.BG_COLOR)
         painter.drawRoundedRect(bar_rect, radius, radius)
 
-        # Progress fill
-        fill_width = int(bar_rect.width() * ratio)
-        if fill_width > 0:
-            fill_rect = QRect(bar_rect.x(), bar_rect.y(), fill_width, bar_rect.height())
-
-            color = self.COLOR_DEFAULT
-            if download.status == DownloadStatus.COMPLETED:
-                color = self.COLOR_COMPLETED
-            elif download.status in (
-                DownloadStatus.DOWNLOADING,
-                DownloadStatus.INSPECTING,
-                DownloadStatus.ASSEMBLING,
-                DownloadStatus.VERIFYING,
-            ):
-                color = self.COLOR_DOWNLOADING
-            elif download.status in (
-                DownloadStatus.PAUSED,
-                DownloadStatus.PAUSING,
-                DownloadStatus.QUEUED,
-            ):
-                color = self.COLOR_PAUSED
-            elif download.status in (DownloadStatus.FAILED, DownloadStatus.CANCELLED):
-                color = self.COLOR_FAILED
-
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(color)
-            painter.drawRoundedRect(fill_rect, radius, radius)
+        if len(segment_ratios) > 1:
+            self._paint_segmented_fill(painter, bar_rect, segment_ratios, color)
+        else:
+            # Single aggregate bar: no live per-segment data yet (or only one segment).
+            fill_width = int(bar_rect.width() * ratio)
+            if fill_width > 0:
+                fill_rect = QRect(bar_rect.x(), bar_rect.y(), fill_width, bar_rect.height())
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawRoundedRect(fill_rect, radius, radius)
 
         # Progress text label (e.g. "75.4%")
         pct_text = (
@@ -109,6 +120,29 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         painter.drawText(bar_rect, Qt.AlignmentFlag.AlignCenter, pct_text)
 
         painter.restore()
+
+    def _paint_segmented_fill(
+        self,
+        painter: QPainter,
+        bar_rect: QRect,
+        segment_ratios: list[float],
+        color: QColor,
+    ) -> None:
+        """Paint one filled box per segment, each sized to its own byte range share."""
+        count = len(segment_ratios)
+        gap = 1
+        slot_width = (bar_rect.width() - gap * (count - 1)) / count
+        if slot_width <= 0:
+            return
+
+        x = float(bar_rect.x())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        for seg_ratio in segment_ratios:
+            fill_width = int(slot_width * max(0.0, min(1.0, seg_ratio)))
+            if fill_width > 0:
+                painter.drawRect(QRect(int(x), bar_rect.y(), fill_width, bar_rect.height()))
+            x += slot_width + gap
 
     def sizeHint(
         self,

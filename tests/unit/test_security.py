@@ -232,12 +232,21 @@ class TestSecurity:
                 segments=segments,
             )
             
-            # Should not crash - validation should handle gracefully
+            # Either rejected outright, or accepted but still safely confined
+            # within temp_dir - "doesn't crash" alone would also pass if the
+            # path silently escaped containment, so assert containment too.
             try:
                 self.storage.save(manifest)
             except ValueError:
-                # Expected for some malicious names
-                pass
+                # Expected for some malicious names (e.g. embedded null byte)
+                continue
+
+            loaded = self.storage.load(self.download_id)
+            assert loaded is not None
+            saved_path = loaded.segments[0].temp_file_path
+            assert saved_path is not None
+            resolved = Path(saved_path).resolve()
+            assert resolved.is_relative_to(self.temp_dir.resolve())
 
     def test_manifest_validation(self):
         """Test all validation rules enforced."""

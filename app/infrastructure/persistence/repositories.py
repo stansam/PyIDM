@@ -30,7 +30,7 @@ def _validate_temp_file_path(path: str | None, temp_base_dir: Path) -> str | Non
             raise ValueError(f"Path traversal attempt: {path} not within {temp_base_dir}")
         return path
     except Exception as e:
-        raise ValueError(f"Invalid temp_file_path: {path} - {e}")
+        raise ValueError(f"Invalid temp_file_path: {path} - {e}") from e
 
 
 class SqlDownloadRepository(DownloadRepository):
@@ -147,6 +147,9 @@ class SqlSegmentRepository(SegmentRepository):
                     downloaded_bytes=segment.downloaded_bytes,
                     status=segment.status.value,
                     retry_count=segment.retry_count,
+                    temp_file_path=str(segment.temp_file_path)
+                    if segment.temp_file_path
+                    else None,
                     completed_at=int(segment.completed_at.timestamp() * 1000)
                     if segment.completed_at
                     else None,
@@ -172,6 +175,7 @@ class SqlSegmentRepository(SegmentRepository):
                     "downloaded_bytes": seg.downloaded_bytes,
                     "status": seg.status.value,
                     "retry_count": seg.retry_count,
+                    "temp_file_path": str(seg.temp_file_path) if seg.temp_file_path else None,
                     "completed_at": int(seg.completed_at.timestamp() * 1000)
                     if seg.completed_at
                     else None,

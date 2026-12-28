@@ -4,8 +4,12 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from app.domain.downloads.enums.category import DownloadCategory
+from app.domain.downloads.value_objects.headers import HttpHeaders
+from app.infrastructure.networking.response_metadata import HttpResponseMetadata
 from app.presentation.dialogs.download_confirmation_dialog import (
     DownloadConfirmationDialog,
+    SizeProbeThread,
     format_bytes_detailed,
 )
 
@@ -79,6 +83,7 @@ def test_confirmation_dialog_preserves_filename_when_extension_is_empty(qtbot, t
         url="https://example.com/stream",
         suggested_filename="my_video",
         default_dir=tmp_path,
+        start_probe=False,
     )
     qtbot.addWidget(dialog)
     dialog.filename_stem_edit.setText("my_video")
@@ -87,3 +92,90 @@ def test_confirmation_dialog_preserves_filename_when_extension_is_empty(qtbot, t
     _, final_filename, _, _, _, _ = dialog.get_result()
     assert final_filename == "my_video"
     dialog.close()
+
+
+class _FakeHttpClient:
+    """Stands in for HttpStreamClient so CONF-05 tests never hit the network."""
+
+    def __init__(self, metadata: HttpResponseMetadata) -> None:
+        self.calls: list[tuple[str, object]] = []
+        self._metadata = metadata
+
+    def inspect(self, url, custom_headers=None):  # noqa: ANN001
+        self.calls.append((url, custom_headers))
+        return self._metadata
+
+
+def test_size_probe_thread_delegates_to_injected_http_client_not_raw_httpx() -> None:
+    meta = HttpResponseMetadata(
+        status_code=200,
+        headers=HttpHeaders(),
+        final_url="https://example.com/file.bin",
+        content_length=12345,
+        content_type="video/mp4",
+    )
+    fake_client = _FakeHttpClient(meta)
+    thread = SizeProbeThread("https://example.com/file.bin", http_client=fake_client)  # type: ignore[arg-type]
+
+    resolved: list[tuple[str, int]] = []
+    content_types: list[str] = []
+    thread.size_resolved.connect(lambda text, n: resolved.append((text, n)))
+    thread.content_type_resolved.connect(content_types.append)
+
+    thread.run()
+
+    assert len(fake_client.calls) == 1
+    assert fake_client.calls[0][0] == "https://example.com/file.bin"
+    assert resolved == [(format_bytes_detailed(12345), 12345)]
+    assert content_types == ["video/mp4"]
+
+
+def test_confirmation_dialog_reclassifies_category_from_resolved_content_type(
+    tmp_path: Path,
+) -> None:
+    dialog = DownloadConfirmationDialog(
+        url="https://example.com/mystery-file",
+        suggested_filename="mystery-file",  # no extension to hint a category
+        default_dir=tmp_path,
+        start_probe=False,
+    )
+
+    pdf_idx = dialog.category_combo.findData(DownloadCategory.DOCUMENTS)
+    assert pdf_idx >= 0
+
+    dialog._on_content_type_resolved("application/pdf")
+    assert dialog.category_combo.currentIndex() == pdf_idx
+    assert dialog._category_manually_changed is False
+
+    dialog.close()
+
+
+def test_confirmation_dialog_does_not_override_a_manually_chosen_category(
+    tmp_path: Path,
+) -> None:
+    dialog = DownloadConfirmationDialog(
+        url="https://example.com/mystery-file",
+        suggested_filename="mystery-file",
+        default_dir=tmp_path,
+        start_probe=False,
+    )
+
+    archives_idx = dialog.category_combo.findData(DownloadCategory.ARCHIVES)
+    assert archives_idx >= 0
+    dialog.category_combo.setCurrentIndex(archives_idx)  # real user interaction
+    assert dialog._category_manually_changed is True
+
+    # The async probe later resolves a content-type that would normally
+    # reclassify this as DOCUMENTS, but the user's own choice must stick.
+    dialog._on_content_type_resolved("application/pdf")
+    assert dialog.category_combo.currentIndex() == archives_idx
+
+    dialog.close()
+
+
+def test_no_tls_verification_disabled_anywhere_in_the_dialog_module() -> None:
+    """CONF-03/05 regression guard: verify=False must never reappear here."""
+    import app.presentation.dialogs.download_confirmation_dialog as module
+
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    assert "verify=False" not in source

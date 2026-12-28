@@ -34,6 +34,7 @@ def main() -> int:
         manifest_storage=container.manifest_storage,
     )
     recovery_mgr.scan_and_reconcile()
+    recovery_mgr.scan_orphaned_temp_dirs()
 
     # 2. Apply User Configured Theme (Dark / Light / System)
     ThemeManager.apply_theme(app, settings.theme)

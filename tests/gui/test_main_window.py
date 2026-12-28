@@ -63,6 +63,64 @@ def test_download_table_model_data_and_updates() -> None:
     assert model.data(model.index(0, 5)) == "DOWNLOADING"
 
 
+def test_download_table_model_segment_progress_cache() -> None:
+    dl_id = create_download_id()
+    download = Download(
+        id=dl_id,
+        url=DownloadUrl.parse("https://example.com/test.zip"),
+        destination_directory=Path("/tmp"),
+        filename="test.zip",
+        total_size=2_000_000,
+    )
+    model = DownloadTableModel([download])
+
+    assert model.get_segment_progress(str(dl_id)) == []
+
+    model.update_segment_progress(str(dl_id), "seg-0", 250, 1000)
+    model.update_segment_progress(str(dl_id), "seg-1", 500, 1000)
+    assert model.get_segment_progress(str(dl_id)) == [0.25, 0.5]
+
+    # Updating an already-known segment overwrites its ratio rather than appending.
+    model.update_segment_progress(str(dl_id), "seg-0", 1000, 1000)
+    assert model.get_segment_progress(str(dl_id)) == [1.0, 0.5]
+
+    # A terminal status clears the cache, same as the existing speed/ETA caches.
+    model.update_status(str(dl_id), "COMPLETED")
+    assert model.get_segment_progress(str(dl_id)) == []
+
+
+def test_segmented_progress_delegate_paints_per_segment_data_without_crashing(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    from PySide6.QtGui import QPainter, QPixmap
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    dl_id = create_download_id()
+    download = Download(
+        id=dl_id,
+        url=DownloadUrl.parse("https://example.com/test.zip"),
+        destination_directory=tmp_path,
+        filename="test.zip",
+        total_size=2_000_000,
+        downloaded_bytes=750_000,
+        status=DownloadStatus.DOWNLOADING,
+    )
+    model = DownloadTableModel([download])
+    model.update_segment_progress(str(dl_id), "seg-0", 1_000_000, 1_000_000)
+    model.update_segment_progress(str(dl_id), "seg-1", 500_000, 1_000_000)
+    assert model.get_segment_progress(str(dl_id)) == [1.0, 0.5]
+
+    delegate = SegmentedProgressBarDelegate()
+    idx = model.index(0, 2)
+
+    pixmap = QPixmap(200, 40)
+    painter = QPainter(pixmap)
+    opt = QStyleOptionViewItem()
+    opt.rect = pixmap.rect()  # type: ignore[attr-defined]
+    delegate.paint(painter, opt, idx)
+    painter.end()
+
+
 def test_main_window_headless(qtbot: QtBot, tmp_path: Path) -> None:
     settings = AppSettings(
         download_dir=tmp_path / "downloads",
@@ -214,6 +272,23 @@ def test_segmented_progress_delegate(tmp_path: Path) -> None:
     size = delegate.sizeHint(opt, idx)
     assert isinstance(size, QSize)
     assert size.height() >= 32
+
+
+def test_main_window_shows_error_on_download_failure(qtbot: QtBot, tmp_path: Path) -> None:
+    settings = AppSettings(
+        download_dir=tmp_path / "downloads",
+        temp_dir=tmp_path / "temp",
+        db_path=tmp_path / "gui_test_error.db",
+    )
+    container = Container(settings)
+
+    window = MainWindow(container)
+    qtbot.addWidget(window)
+    window.show()
+
+    container.signal_emitter.error_occurred.emit("some-download-id", "connection refused")
+
+    assert window.footer_status_label.text() == "Download failed: connection refused"
 
 
 def test_help_dialog(qtbot: QtBot) -> None:

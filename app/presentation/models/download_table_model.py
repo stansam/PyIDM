@@ -41,6 +41,7 @@ class DownloadTableModel(QAbstractTableModel):
         self._downloads: list[Download] = downloads or []
         self._speeds: dict[str, float] = {}
         self._etas: dict[str, float] = {}
+        self._segment_progress: dict[str, dict[str, float]] = {}
         self._icons = icons or get_icon_manager()
 
     def rowCount(  # noqa: N802
@@ -168,9 +169,27 @@ class DownloadTableModel(QAbstractTableModel):
                 ):
                     self._speeds.pop(str(dl.id), None)
                     self._etas.pop(str(dl.id), None)
+                    self._segment_progress.pop(str(dl.id), None)
                 idx = self.index(row, 5)
                 self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DisplayRole])
                 break
+
+    def update_segment_progress(
+        self, download_id: str, segment_id: str, downloaded_bytes: int, total_bytes: int
+    ) -> None:
+        """Record a segment's current ratio for per-segment progress bar rendering."""
+        ratio = downloaded_bytes / total_bytes if total_bytes > 0 else 0.0
+        self._segment_progress.setdefault(download_id, {})[segment_id] = ratio
+
+        for row, dl in enumerate(self._downloads):
+            if str(dl.id) == download_id:
+                idx = self.index(row, 2)
+                self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.UserRole])
+                break
+
+    def get_segment_progress(self, download_id: str) -> list[float]:
+        """Return the current per-segment progress ratios for a download, in report order."""
+        return list(self._segment_progress.get(download_id, {}).values())
 
     @staticmethod
     def _get_category_icon(category: DownloadCategory) -> IconName:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.domain.downloads.entities.download import Download
@@ -17,7 +18,7 @@ from app.domain.downloads.interfaces.repositories import (
 )
 from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.segment_calculator import SegmentCalculator
-from app.domain.downloads.value_objects.ids import create_segment_id
+from app.domain.downloads.value_objects.ids import SegmentId, create_segment_id
 from app.engine.assembly.file_assembler import FileAssembler
 from app.engine.backends.factory import DownloadBackendFactory
 from app.engine.monitoring.progress_aggregator import ProgressAggregator
@@ -111,6 +112,9 @@ class DownloadOrchestrator:
         self.http_client = http_client
         self.progress_reporter = progress_reporter
         self.speed_limiter = speed_limiter
+        self.per_download_speed_limiter: TokenBucket | None = (
+            TokenBucket(float(download.speed_limit_bps)) if download.speed_limit_bps else None
+        )
 
         self.cancel_event = threading.Event()
         self.pause_event = threading.Event()
@@ -122,6 +126,24 @@ class DownloadOrchestrator:
         self._progress_persister = ProgressPersister(
             segment_repo, download_repo, manifest_storage, download, interval_chunks=10
         )
+
+    def _make_segment_progress_callback(
+        self, segment: DownloadSegment
+    ) -> Callable[[SegmentId, int], None]:
+        """Build a per-segment worker callback that both persists progress (existing)
+        and reports it to the UI for per-segment rendering (UI-03)."""
+
+        def _on_chunk(segment_id: SegmentId, bytes_written: int) -> None:
+            self._progress_persister.record_chunk(segment_id, bytes_written)
+            if self.progress_reporter:
+                self.progress_reporter.report_segment_progress(
+                    self.download.id,
+                    segment_id,
+                    segment.downloaded_bytes,
+                    segment.byte_range.length,
+                )
+
+        return _on_chunk
 
     def request_pause(self) -> None:
         """Signal cooperative pause to all active workers."""
@@ -199,6 +221,8 @@ class DownloadOrchestrator:
                 self.download.etag = meta.etag
                 self.download.last_modified = meta.last_modified
                 self.download.content_type = meta.content_type
+                self.download.expected_checksum = meta.checksum
+                self.download.checksum_algo = meta.checksum_algo
 
                 # Auto-categorize
                 self.download.category = CategoryClassifier.classify(
@@ -317,9 +341,11 @@ class DownloadOrchestrator:
                     http_client=self.http_client,
                     cancel_event=self.cancel_event,
                     pause_event=self.pause_event,
-                    progress_callback=self._progress_persister.record_chunk,
+                    progress_callback=self._make_segment_progress_callback(seg),
                     speed_limiter=self.speed_limiter,
+                    per_download_speed_limiter=self.per_download_speed_limiter,
                     retry_policy=self.download.retry_policy,
+                    custom_headers=self.download.custom_headers,
                     etag=self.download.etag,
                     last_modified=self.download.last_modified,
                 )
@@ -377,6 +403,8 @@ class DownloadOrchestrator:
                 segments=segments,
                 final_destination=self.download.final_path,
                 expected_total_size=self.download.total_size,
+                expected_checksum=self.download.expected_checksum,
+                checksum_algo=self.download.checksum_algo or "sha256",
             )
 
             validation = DownloadValidator.validate(
@@ -413,6 +441,7 @@ class DownloadOrchestrator:
             self.download.mark_failed(str(ex), cat)
             self.download_repo.save(self.download)
             if self.progress_reporter:
+                self.progress_reporter.report_status_change(self.download.id, DownloadStatus.FAILED)
                 self.progress_reporter.report_error(self.download.id, str(ex))
             return False
 

@@ -47,6 +47,8 @@ class Download:
     etag: str | None = None
     last_modified: str | None = None
     content_type: str | None = None
+    expected_checksum: str | None = None
+    checksum_algo: str | None = None
     error_message: str | None = None
     error_category: FailureCategory | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))

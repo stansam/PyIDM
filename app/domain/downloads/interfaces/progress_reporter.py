@@ -17,9 +17,9 @@ class ProgressReporter(Protocol):
         ...
 
     def report_segment_progress(
-        self, download_id: DownloadId, segment_id: SegmentId, bytes_written: int
+        self, download_id: DownloadId, segment_id: SegmentId, downloaded_bytes: int, total_bytes: int
     ) -> None:
-        """Report raw bytes received by a specific worker."""
+        """Report a segment's cumulative downloaded bytes and its total size."""
         ...
 
     def report_status_change(self, download_id: DownloadId, new_status: DownloadStatus) -> None:

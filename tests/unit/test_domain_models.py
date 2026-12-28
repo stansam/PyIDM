@@ -169,6 +169,12 @@ def test_filename_resolver() -> None:
     unsafe = FilenameResolver.sanitize("../../../windows/system32/cmd.exe")
     assert unsafe == "cmd.exe"
 
+    # Windows reserved device names remain illegal regardless of extension/case.
+    assert FilenameResolver.sanitize("NUL.txt") == "NUL_file.txt"
+    assert FilenameResolver.sanitize("con") == "con_file"
+    assert FilenameResolver.sanitize("Com1.mp4") == "Com1_file.mp4"
+    assert FilenameResolver.sanitize("not_reserved.txt") == "not_reserved.txt"
+
 
 def test_category_classifier() -> None:
     assert CategoryClassifier.classify("video/mp4", "movie.mp4") == DownloadCategory.VIDEOS

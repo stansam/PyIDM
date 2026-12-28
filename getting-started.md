@@ -183,7 +183,7 @@ To bundle the `dist/PyIDM` directory into a standard Windows installer (`PyIDM-S
 Execute the test suite and static analyzers to ensure full code integrity:
 
 ```bash
-# Run all 37 automated tests:
+# Run the automated test suite:
 uv run pytest
 
 # Run tests with code coverage:

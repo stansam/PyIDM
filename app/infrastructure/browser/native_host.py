@@ -15,11 +15,9 @@ from typing import IO
 import httpx
 
 from app.application.container import Container
-from app.domain.downloads.entities.download import Download
 from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.filename_resolver import FilenameResolver
 from app.domain.downloads.value_objects.headers import HttpHeaders
-from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.engine.media.manifest_parser import ManifestParser
 from app.engine.media.models import MediaVariant
@@ -360,24 +358,42 @@ class NativeMessagingHost:
                 "reason": f"Failed to communicate with PyIDM desktop app: {ex}",
             }
 
-        # 2. Standalone fallback if desktop GUI is not running
-        download = Download(
-            id=create_download_id(),
-            url=url,
-            destination_directory=self.container.settings.download_dir,
-            filename=filename,
-            custom_headers=custom_headers,
+        # 2. Standalone fallback if desktop GUI is not running.
+        # CONF-02: if the user's settings require a confirmation dialog, there is
+        # no GUI reachable to show it to them here — reject rather than silently
+        # auto-accepting, instead of proceeding as if the dialog had been shown.
+        if self.container.settings.show_browser_download_dialog:
+            return {
+                "type": "DOWNLOAD_REJECTED",
+                "request_id": request_id,
+                "error_code": "DESKTOP_NOT_RUNNING",
+                "reason": (
+                    "PyIDM desktop app is not running and your settings require "
+                    "confirming downloads, so this request cannot be accepted "
+                    "without it. Start PyIDM and try again."
+                ),
+            }
+
+        # ARCH-04: go through the shared registration service so this path
+        # carries the same metadata/queue-registration steps as the other
+        # entry points instead of hand-rolling them again. `filename` is
+        # already resolved above (via `_resolve_requested_filename`), so skip
+        # resolving it a second time.
+        download = self.container.download_registration_service.register(
+            url,
+            filename,
+            self.container.settings.download_dir,
             connection_count=self.container.settings.default_connections,
+            custom_headers=custom_headers,
             category=CategoryClassifier.classify(media_type, filename),
             media_type=media_type,
             variant=variant,
             companion_audio_url=companion_audio_url,
             is_live=is_live,
             codecs=codecs,
+            resolve_filename=False,
+            interactive_duplicate_check=False,
         )
-
-        self.container.download_repo.save(download)
-        self.container.download_manager.start_download(download.id)
 
         return {
             "type": "DOWNLOAD_ACCEPTED",

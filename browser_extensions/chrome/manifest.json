@@ -5,7 +5,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvrSiAFNy47lOGwYAVXIziUU14tiHSzB6WicXmxV1eDZfR5jK8nTMSet1oL0myPNQg6WKIRnQU5ouezeQDFC5RybMMpB0JI6KGQZAx1VHVMfeQSGOdjzu01oRmPyFzuvsm2fdXzheDGoiFaK8zEezX/t1Ckm0pjp3iSenNC1lzfBxrLzwHaYEYE09CpSNkPCN5nJBg7V3Tp3cVnozbPP+7Pdqx4YXV2kMD3DV/dCeayNJJa5mBtngqTD1Sot6NR1dLE23OqQwQpA2JkK21Og38RSsxGKQqIWvuwJVtwXCXp+ok6xiHG4Vc/bCdiBT7GheS1wVo5tsRPc0c9ingMDI+wIDAQAB",
   "description": "Detects downloadable video and audio on web pages and sends them to the PyIDM desktop app.",
   "minimum_chrome_version": "111",
-  "permissions": ["webRequest", "webNavigation", "contextMenus", "nativeMessaging"],
+  "permissions": ["webRequest", "webNavigation", "contextMenus", "nativeMessaging", "storage"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

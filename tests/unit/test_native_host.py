@@ -133,6 +133,11 @@ def test_native_host_enqueue_media_standalone_and_null_container(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     container = _make_container(tmp_path)
+    # CONF-02: the standalone fallback only proceeds without a GUI to confirm
+    # with when settings don't require that confirmation dialog in the first
+    # place; see test_native_host_standalone_rejects_when_dialog_required below
+    # for the (now default) case where it does.
+    container.settings.show_browser_download_dialog = False
     monkeypatch.setattr(container.download_manager, "start_download", lambda _id: True)
 
     host = NativeMessagingHost(container, in_stream=io.BytesIO(), out_stream=io.BytesIO())
@@ -158,6 +163,33 @@ def test_native_host_enqueue_media_standalone_and_null_container(
     assert len(downloads) == 1
     assert downloads[0].url.raw == "https://example.com/video/sample.mp4"
     assert downloads[0].custom_headers.get("referer") == "https://example.com/watch"
+
+
+def test_native_host_standalone_rejects_when_dialog_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CONF-02: with no desktop GUI reachable to show the confirmation dialog
+    settings require, the standalone fallback must reject rather than silently
+    auto-accepting as if the dialog had been shown and approved."""
+    container = _make_container(tmp_path)
+    assert container.settings.show_browser_download_dialog is True
+    monkeypatch.setattr(container.download_manager, "start_download", lambda _id: True)
+
+    host = NativeMessagingHost(container, in_stream=io.BytesIO(), out_stream=io.BytesIO())
+
+    enqueue_msg: dict[str, object] = {
+        "type": "ENQUEUE_MEDIA_DOWNLOAD",
+        "request_id": "req-102",
+        "url": "https://example.com/video/sample.mp4",
+        "title": "My Vacation Video",
+    }
+
+    resp = host.handle_message(enqueue_msg)
+    assert resp["type"] == "DOWNLOAD_REJECTED"
+    assert resp["request_id"] == "req-102"
+    assert resp["error_code"] == "DESKTOP_NOT_RUNNING"
+
+    assert container.download_repo.get_all() == []
 
 
 def test_native_host_forwards_to_running_desktop_and_respects_cancel_and_errors(

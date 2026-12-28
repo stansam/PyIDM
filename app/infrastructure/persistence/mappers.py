@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.domain.downloads.entities.download import Download
@@ -97,11 +97,11 @@ class ModelMapper:
             error_message=model.error_message,
             error_category=FailureCategory(model.error_category) if model.error_category else None,
             speed_limit_bps=model.speed_limit_bps,
-            created_at=datetime.fromtimestamp(model.created_at / 1000.0),
-            started_at=datetime.fromtimestamp(model.started_at / 1000.0)
+            created_at=datetime.fromtimestamp(model.created_at / 1000.0, tz=UTC),
+            started_at=datetime.fromtimestamp(model.started_at / 1000.0, tz=UTC)
             if model.started_at
             else None,
-            completed_at=datetime.fromtimestamp(model.completed_at / 1000.0)
+            completed_at=datetime.fromtimestamp(model.completed_at / 1000.0, tz=UTC)
             if model.completed_at
             else None,
         )
@@ -135,10 +135,10 @@ class ModelMapper:
             downloaded_bytes=model.downloaded_bytes,
             temp_file_path=Path(model.temp_file_path) if model.temp_file_path else None,
             retry_count=model.retry_count,
-            started_at=datetime.fromtimestamp(model.started_at / 1000.0)
+            started_at=datetime.fromtimestamp(model.started_at / 1000.0, tz=UTC)
             if model.started_at
             else None,
-            completed_at=datetime.fromtimestamp(model.completed_at / 1000.0)
+            completed_at=datetime.fromtimestamp(model.completed_at / 1000.0, tz=UTC)
             if model.completed_at
             else None,
         )

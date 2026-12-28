@@ -13,12 +13,16 @@ class MockHttpHandler(BaseHTTPRequestHandler):
     payload: ClassVar[bytes] = b"0123456789" * 100000  # 1 MB test payload
     support_ranges: ClassVar[bool] = True
     etag: ClassVar[str] = '"mock-etag-v1"'
+    received_headers: ClassVar[list[dict[str, str]]] = []
+    content_md5: ClassVar[str | None] = None  # base64, RFC 1864, when set
 
     def do_HEAD(self) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(self.payload)))
         self.send_header("ETag", self.etag)
+        if self.content_md5:
+            self.send_header("Content-MD5", self.content_md5)
         if self.support_ranges:
             self.send_header("Accept-Ranges", "bytes")
         else:
@@ -26,6 +30,7 @@ class MockHttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
+        self.received_headers.append(dict(self.headers.items()))
         range_header = self.headers.get("Range")
 
         if not self.support_ranges or not range_header:
