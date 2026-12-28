@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,8 +18,11 @@ from app.domain.downloads.value_objects.progress import DownloadProgress
 from app.domain.downloads.value_objects.retry_policy import RetryPolicy
 from app.domain.downloads.value_objects.speed import DownloadSpeed
 from app.domain.downloads.value_objects.url import DownloadUrl
+from app.domain.exceptions.domain_errors import InvalidTransitionError
 from app.shared.constants import DEFAULT_CONNECTIONS_PER_DOWNLOAD
 from app.shared.types import Priority
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -59,6 +63,30 @@ class Download:
         """Validate and apply a state machine transition."""
         DownloadStateValidator.validate(self.status, new_status)
         self.status = new_status
+
+    def set_status(self, new_status: DownloadStatus) -> None:
+        """Apply a status change, validating via transition_to() when possible.
+
+        Internal engine bookkeeping (orchestrator progress, recovery scans, the
+        UI's mirror of an already-decided remote status) must keep working even
+        if a not-yet-enumerated edge case makes the transition table reject it
+        (e.g. a pause requested mid-inspect, or two signals racing). Falling
+        back to a direct assignment there preserves this method's pre-ARCH-01
+        behavior exactly, while the warning gives visibility into exactly the
+        cases the transition table doesn't yet model, instead of silently
+        bypassing validation everywhere as before.
+        """
+        try:
+            self.transition_to(new_status)
+        except InvalidTransitionError:
+            logger.warning(
+                "Illegal status transition %s -> %s for download %s; "
+                "forcing status directly (ARCH-01 safety net)",
+                self.status.value,
+                new_status.value,
+                self.id,
+            )
+            self.status = new_status
 
     def recover_to_paused(self) -> None:
         """Safely transition to PAUSED during recovery, handling all valid source states.

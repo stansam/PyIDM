@@ -98,12 +98,46 @@ def test_state_validator_transitions() -> None:
     DownloadStateValidator.validate(DownloadStatus.DOWNLOADING, DownloadStatus.VERIFYING)
     DownloadStateValidator.validate(DownloadStatus.VERIFYING, DownloadStatus.ASSEMBLING)
     DownloadStateValidator.validate(DownloadStatus.ASSEMBLING, DownloadStatus.COMPLETED)
+    # ARCH-01: specialized backends (HLS/DASH/YouTube/Mux) mux internally and
+    # complete directly from DOWNLOADING, skipping VERIFYING/ASSEMBLING.
+    DownloadStateValidator.validate(DownloadStatus.DOWNLOADING, DownloadStatus.COMPLETED)
 
     # Invalid transitions
     with pytest.raises(InvalidTransitionError):
         DownloadStateValidator.validate(DownloadStatus.PENDING, DownloadStatus.COMPLETED)
     with pytest.raises(InvalidTransitionError):
         DownloadStateValidator.validate(DownloadStatus.COMPLETED, DownloadStatus.DOWNLOADING)
+
+
+def test_download_set_status_applies_legal_transition_like_transition_to() -> None:
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/test.zip"),
+        destination_directory=Path("/tmp"),
+        filename="test.zip",
+        status=DownloadStatus.QUEUED,
+    )
+    dl.set_status(DownloadStatus.DOWNLOADING)
+    assert dl.status == DownloadStatus.DOWNLOADING
+
+
+def test_download_set_status_falls_back_without_raising_on_illegal_transition(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # ARCH-01 safety net: an internal bookkeeping call site (e.g. a pause
+    # requested while still INSPECTING) must not crash the caller just
+    # because the transition table doesn't model that race today.
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/test.zip"),
+        destination_directory=Path("/tmp"),
+        filename="test.zip",
+        status=DownloadStatus.INSPECTING,
+    )
+    with caplog.at_level("WARNING"):
+        dl.set_status(DownloadStatus.PAUSED)  # INSPECTING -> PAUSED is illegal
+    assert dl.status == DownloadStatus.PAUSED
+    assert "Illegal status transition" in caplog.text
 
 
 def test_segment_calculator() -> None:

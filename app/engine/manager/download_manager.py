@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 
+from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
 from app.domain.downloads.interfaces.progress_reporter import ProgressReporter
 from app.domain.downloads.interfaces.repositories import (
@@ -62,6 +63,9 @@ class DownloadManager:
             download = self.download_repo.get_by_id(download_id)
             if not download:
                 return False
+            if not self._promote_to_startable(download):
+                return False
+            self.download_repo.save(download)
 
             orchestrator = DownloadOrchestrator(
                 download=download,
@@ -84,6 +88,36 @@ class DownloadManager:
             self._orchestrator_threads[download_id] = thread
             thread.start()
             return True
+
+    def _promote_to_startable(self, download: Download) -> bool:
+        """Walk a download into a status from which the orchestrator can legally
+        reach DOWNLOADING, regardless of which resting state it was in when
+        start_download() was called (a fresh PENDING download, a FAILED or
+        PAUSED one being resumed, ...).
+
+        Returns False if no legal path exists (a terminal status), in which
+        case the caller should refuse to start rather than force it.
+        """
+        if download.status in (
+            DownloadStatus.QUEUED,
+            DownloadStatus.RESUMING,
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.INSPECTING,
+        ):
+            return True
+        try:
+            if download.status == DownloadStatus.PAUSED:
+                download.transition_to(DownloadStatus.RESUMING)
+            elif download.status == DownloadStatus.FAILED:
+                download.transition_to(DownloadStatus.PENDING)
+                download.transition_to(DownloadStatus.QUEUED)
+            elif download.status == DownloadStatus.PENDING:
+                download.transition_to(DownloadStatus.QUEUED)
+            else:
+                return False
+        except InvalidTransitionError:
+            return False
+        return True
 
     def _run_orchestrator(
         self, download_id: DownloadId, orchestrator: DownloadOrchestrator

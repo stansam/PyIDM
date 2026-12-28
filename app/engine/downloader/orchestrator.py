@@ -126,7 +126,7 @@ class DownloadOrchestrator:
     def request_pause(self) -> None:
         """Signal cooperative pause to all active workers."""
         self.pause_event.set()
-        self.download.status = DownloadStatus.PAUSING
+        self.download.set_status(DownloadStatus.PAUSING)
         self.download_repo.save(self.download)
         if self.progress_reporter:
             self.progress_reporter.report_status_change(self.download.id, DownloadStatus.PAUSING)
@@ -134,7 +134,7 @@ class DownloadOrchestrator:
     def request_cancel(self) -> None:
         """Signal cancellation to all active workers."""
         self.cancel_event.set()
-        self.download.status = DownloadStatus.CANCELLED
+        self.download.set_status(DownloadStatus.CANCELLED)
         self.download_repo.save(self.download)
         if self.progress_reporter:
             self.progress_reporter.report_status_change(self.download.id, DownloadStatus.CANCELLED)
@@ -144,7 +144,7 @@ class DownloadOrchestrator:
         try:
             backend = DownloadBackendFactory.select(self.download)
             if backend is not None:
-                self.download.status = DownloadStatus.DOWNLOADING
+                self.download.set_status(DownloadStatus.DOWNLOADING)
                 self.download.started_at = self.download.started_at or datetime.now(UTC)
                 self.download_repo.save(self.download)
                 if self.progress_reporter:
@@ -156,7 +156,7 @@ class DownloadOrchestrator:
                     self.download, self.cancel_event, self.progress_reporter
                 )
                 if not ok or self.cancel_event.is_set():
-                    self.download.status = DownloadStatus.CANCELLED
+                    self.download.set_status(DownloadStatus.CANCELLED)
                     self.download_repo.save(self.download)
                     if self.progress_reporter:
                         self.progress_reporter.report_status_change(
@@ -170,8 +170,7 @@ class DownloadOrchestrator:
                 if not validation.ok:
                     raise RuntimeError(validation.reason)
 
-                self.download.status = DownloadStatus.COMPLETED
-                self.download.completed_at = datetime.now(UTC)
+                self.download.mark_completed()
                 if self.download.final_path.exists():
                     self.download.downloaded_bytes = self.download.final_path.stat().st_size
                     if self.download.total_size <= 0:
@@ -186,7 +185,7 @@ class DownloadOrchestrator:
 
             # 1. Inspect resource if total size is unknown
             if self.download.total_size <= 0:
-                self.download.status = DownloadStatus.INSPECTING
+                self.download.set_status(DownloadStatus.INSPECTING)
                 self.download_repo.save(self.download)
                 if self.progress_reporter:
                     self.progress_reporter.report_status_change(
@@ -302,7 +301,7 @@ class DownloadOrchestrator:
                     self.segment_repo.save_all(segments)
 
             # 3. Transition to DOWNLOADING
-            self.download.status = DownloadStatus.DOWNLOADING
+            self.download.set_status(DownloadStatus.DOWNLOADING)
             self.download.started_at = self.download.started_at or datetime.now(UTC)
             self.download_repo.save(self.download)
             if self.progress_reporter:
@@ -337,7 +336,7 @@ class DownloadOrchestrator:
 
             # Check pause / cancel
             if self.pause_event.is_set():
-                self.download.status = DownloadStatus.PAUSED
+                self.download.set_status(DownloadStatus.PAUSED)
                 self.download_repo.save(self.download)
                 self._progress_aggregator.force_emit()
                 if self.progress_reporter:
@@ -347,7 +346,7 @@ class DownloadOrchestrator:
                 return False
 
             if self.cancel_event.is_set():
-                self.download.status = DownloadStatus.CANCELLED
+                self.download.set_status(DownloadStatus.CANCELLED)
                 self.download_repo.save(self.download)
                 if self.progress_reporter:
                     self.progress_reporter.report_status_change(
@@ -359,7 +358,7 @@ class DownloadOrchestrator:
             if not all(s.is_complete for s in segments):
                 raise RuntimeError("Not all segments completed successfully")
 
-            self.download.status = DownloadStatus.VERIFYING
+            self.download.set_status(DownloadStatus.VERIFYING)
             self.download_repo.save(self.download)
             if self.progress_reporter:
                 self.progress_reporter.report_status_change(
@@ -367,7 +366,7 @@ class DownloadOrchestrator:
                 )
 
             # 6. Assemble file
-            self.download.status = DownloadStatus.ASSEMBLING
+            self.download.set_status(DownloadStatus.ASSEMBLING)
             self.download_repo.save(self.download)
             if self.progress_reporter:
                 self.progress_reporter.report_status_change(
@@ -387,8 +386,7 @@ class DownloadOrchestrator:
                 raise RuntimeError(validation.reason)
 
             # 7. Mark COMPLETED
-            self.download.status = DownloadStatus.COMPLETED
-            self.download.completed_at = datetime.now(UTC)
+            self.download.mark_completed()
             self.download.downloaded_bytes = self.download.total_size
             self.download_repo.save(self.download)
             self._progress_aggregator.force_emit()

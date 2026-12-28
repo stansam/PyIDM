@@ -154,7 +154,12 @@ class DownloadTableModel(QAbstractTableModel):
     def update_status(self, download_id: str, status_str: str) -> None:
         for row, dl in enumerate(self._downloads):
             if str(dl.id) == download_id:
-                dl.status = DownloadStatus(status_str)
+                # This mirrors a status the engine already validated and persisted
+                # (delivered here via Qt signal); set_status() falls back to a
+                # direct assignment rather than reject it, since the UI's locally
+                # cached copy of dl's prior status is not reliably in lockstep
+                # with the real transition history (ARCH-01).
+                dl.set_status(DownloadStatus(status_str))
                 # S37A: Invalidate speed/ETA caches on terminal status
                 if dl.status in (
                     DownloadStatus.COMPLETED,

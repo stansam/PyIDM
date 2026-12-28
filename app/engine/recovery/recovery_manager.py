@@ -53,7 +53,7 @@ class RecoveryManager:
             if not segments:
                 # No segments recorded, reset to PENDING
                 dl.downloaded_bytes = 0
-                dl.status = DownloadStatus.PENDING
+                dl.set_status(DownloadStatus.PENDING)
                 self._download_repo.save(dl)
                 candidates.append(
                     RecoveryCandidate(

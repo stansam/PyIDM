@@ -95,3 +95,54 @@ def test_resume_download_allows_failed_without_transition(monkeypatch) -> None:
     assert dl.status == DownloadStatus.FAILED  # untouched; start_download owns the real transition
     repo.save.assert_not_called()
     manager.start_download.assert_called_once_with(dl.id)
+
+
+# ARCH-01: start_download() must walk a download into a status from which the
+# orchestrator can legally reach DOWNLOADING, no matter which resting state it
+# was called from (a fresh PENDING download, one resumed after FAILED/PAUSED).
+def test_promote_to_startable_pending_becomes_queued() -> None:
+    dl = _download(DownloadStatus.PENDING)
+    manager, _repo = _make_manager(dl)
+    assert manager._promote_to_startable(dl) is True
+    assert dl.status == DownloadStatus.QUEUED
+
+
+def test_promote_to_startable_failed_becomes_queued_via_pending() -> None:
+    dl = _download(DownloadStatus.FAILED)
+    manager, _repo = _make_manager(dl)
+    assert manager._promote_to_startable(dl) is True
+    assert dl.status == DownloadStatus.QUEUED
+
+
+def test_promote_to_startable_paused_becomes_resuming() -> None:
+    dl = _download(DownloadStatus.PAUSED)
+    manager, _repo = _make_manager(dl)
+    assert manager._promote_to_startable(dl) is True
+    assert dl.status == DownloadStatus.RESUMING
+
+
+def test_promote_to_startable_passthrough_for_already_startable_statuses() -> None:
+    for status in (
+        DownloadStatus.QUEUED,
+        DownloadStatus.RESUMING,
+        DownloadStatus.DOWNLOADING,
+        DownloadStatus.INSPECTING,
+    ):
+        dl = _download(status)
+        manager, _repo = _make_manager(dl)
+        assert manager._promote_to_startable(dl) is True
+        assert dl.status == status
+
+
+def test_promote_to_startable_refuses_terminal_cancelled() -> None:
+    dl = _download(DownloadStatus.CANCELLED)
+    manager, _repo = _make_manager(dl)
+    assert manager._promote_to_startable(dl) is False
+    assert dl.status == DownloadStatus.CANCELLED
+
+
+def test_start_download_refuses_cancelled_download_without_crashing() -> None:
+    dl = _download(DownloadStatus.CANCELLED)
+    manager, repo = _make_manager(dl)
+    assert manager.start_download(dl.id) is False
+    assert dl.id not in manager._active_orchestrators

@@ -28,6 +28,11 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.VERIFYING,
             DownloadStatus.FAILED,
             DownloadStatus.CANCELLED,
+            # Specialized backends (HLS/DASH/YouTube/Mux) perform their own
+            # internal muxing and never pass through this engine's separate
+            # VERIFYING/ASSEMBLING phases, so DOWNLOADING -> COMPLETED is a
+            # second, legitimate completion path alongside ASSEMBLING -> COMPLETED.
+            DownloadStatus.COMPLETED,
         }
     ),
     DownloadStatus.PAUSING: frozenset({DownloadStatus.PAUSED, DownloadStatus.FAILED}),
