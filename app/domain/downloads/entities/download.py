@@ -97,7 +97,7 @@ class Download:
         in normal operation but are needed to safely recover from a crash.
         """
         # Define valid recovery paths to PAUSED
-        recovery_paths = {
+        recovery_paths: dict[DownloadStatus, list[DownloadStatus]] = {
             DownloadStatus.DOWNLOADING: [DownloadStatus.PAUSING, DownloadStatus.PAUSED],
             DownloadStatus.PAUSING: [DownloadStatus.PAUSED],
             DownloadStatus.PAUSED: [],

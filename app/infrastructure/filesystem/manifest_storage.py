@@ -9,7 +9,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import IO
+from typing import IO, cast
 
 from app.domain.downloads.enums.segment_status import SegmentStatus
 from app.domain.downloads.enums.strategy import DownloadStrategy
@@ -104,81 +104,117 @@ def _validate_temp_file_path(path: str | None, temp_base_dir: Path) -> None:
         raise ValueError(f"Invalid temp_file_path: {path} - {e}") from e
 
 
-def _validate_segment_record(data: dict, temp_base_dir: Path) -> SegmentRecord:
+def _validate_segment_record(data: dict[str, object], temp_base_dir: Path) -> SegmentRecord:
     """Validate and construct a SegmentRecord from raw data."""
-    # Type checks
-    if not isinstance(data.get("id"), str):
+    # Type checks, narrowing each field into a local variable so both the
+    # range checks below and the final construction see a precise type
+    # instead of the raw dict's `object` values.
+    seg_id = data.get("id")
+    if not isinstance(seg_id, str):
         raise ValueError("SegmentRecord.id must be a string")
-    if not isinstance(data.get("segment_index"), int):
+    segment_index = data.get("segment_index")
+    if not isinstance(segment_index, int):
         raise ValueError("SegmentRecord.segment_index must be an integer")
-    if not isinstance(data.get("start_byte"), int):
+    start_byte = data.get("start_byte")
+    if not isinstance(start_byte, int):
         raise ValueError("SegmentRecord.start_byte must be an integer")
-    if not isinstance(data.get("end_byte"), int):
+    end_byte = data.get("end_byte")
+    if not isinstance(end_byte, int):
         raise ValueError("SegmentRecord.end_byte must be an integer")
-    if not isinstance(data.get("downloaded_bytes"), int):
+    downloaded_bytes = data.get("downloaded_bytes")
+    if not isinstance(downloaded_bytes, int):
         raise ValueError("SegmentRecord.downloaded_bytes must be an integer")
-    if not isinstance(data.get("status"), str):
+    status = data.get("status")
+    if not isinstance(status, str):
         raise ValueError("SegmentRecord.status must be a string")
-    if data.get("temp_file_path") is not None and not isinstance(data.get("temp_file_path"), str):
+    temp_file_path = data.get("temp_file_path")
+    if temp_file_path is not None and not isinstance(temp_file_path, str):
         raise ValueError("SegmentRecord.temp_file_path must be a string or null")
 
     # Range checks
-    _validate_uuid(data["id"], "SegmentRecord.id")
-    _validate_non_negative_int(data["segment_index"], "SegmentRecord.segment_index")
-    _validate_non_negative_int(data["start_byte"], "SegmentRecord.start_byte")
-    _validate_non_negative_int(data["end_byte"], "SegmentRecord.end_byte")
-    _validate_non_negative_int(data["downloaded_bytes"], "SegmentRecord.downloaded_bytes")
+    _validate_uuid(seg_id, "SegmentRecord.id")
+    _validate_non_negative_int(segment_index, "SegmentRecord.segment_index")
+    _validate_non_negative_int(start_byte, "SegmentRecord.start_byte")
+    _validate_non_negative_int(end_byte, "SegmentRecord.end_byte")
+    _validate_non_negative_int(downloaded_bytes, "SegmentRecord.downloaded_bytes")
 
-    if data["start_byte"] > data["end_byte"]:
-        raise ValueError(f"start_byte ({data['start_byte']}) must be <= end_byte ({data['end_byte']})")
+    if start_byte > end_byte:
+        raise ValueError(f"start_byte ({start_byte}) must be <= end_byte ({end_byte})")
 
-    segment_length = data["end_byte"] - data["start_byte"] + 1
-    if data["downloaded_bytes"] > segment_length:
+    segment_length = end_byte - start_byte + 1
+    if downloaded_bytes > segment_length:
         raise ValueError(
-            f"downloaded_bytes ({data['downloaded_bytes']}) exceeds segment length ({segment_length})"
+            f"downloaded_bytes ({downloaded_bytes}) exceeds segment length ({segment_length})"
         )
 
-    _validate_segment_status(data["status"])
-    _validate_temp_file_path(data.get("temp_file_path"), temp_base_dir)
+    _validate_segment_status(status)
+    _validate_temp_file_path(temp_file_path, temp_base_dir)
 
     return SegmentRecord(
-        id=data["id"],
-        segment_index=data["segment_index"],
-        start_byte=data["start_byte"],
-        end_byte=data["end_byte"],
-        downloaded_bytes=data["downloaded_bytes"],
-        status=data["status"],
-        temp_file_path=data.get("temp_file_path"),
+        id=seg_id,
+        segment_index=segment_index,
+        start_byte=start_byte,
+        end_byte=end_byte,
+        downloaded_bytes=downloaded_bytes,
+        status=status,
+        temp_file_path=temp_file_path,
     )
 
 
-def _validate_manifest(data: dict, temp_base_dir: Path) -> DownloadManifest:
+def _validate_manifest(data: dict[str, object], temp_base_dir: Path) -> DownloadManifest:
     """Validate and construct a DownloadManifest from raw data."""
-    # Validate top-level fields
-    if not isinstance(data.get("download_id"), str):
+    # Validate top-level fields, narrowing each into a local variable so the
+    # construction below sees a precise type instead of the raw dict's
+    # `object` values.
+    download_id = data.get("download_id")
+    if not isinstance(download_id, str):
         raise ValueError("DownloadManifest.download_id must be a string")
-    if not isinstance(data.get("total_size"), int):
+    total_size = data.get("total_size")
+    if not isinstance(total_size, int):
         raise ValueError("DownloadManifest.total_size must be an integer")
-    if not isinstance(data.get("strategy"), str):
+    strategy = data.get("strategy")
+    if not isinstance(strategy, str):
         raise ValueError("DownloadManifest.strategy must be a string")
-    if data.get("etag") is not None and not isinstance(data.get("etag"), str):
+    etag = data.get("etag")
+    if etag is not None and not isinstance(etag, str):
         raise ValueError("DownloadManifest.etag must be a string or null")
-    if data.get("last_modified") is not None and not isinstance(data.get("last_modified"), str):
+    last_modified = data.get("last_modified")
+    if last_modified is not None and not isinstance(last_modified, str):
         raise ValueError("DownloadManifest.last_modified must be a string or null")
-    if not isinstance(data.get("created_at"), str):
+    created_at = data.get("created_at")
+    if not isinstance(created_at, str):
         raise ValueError("DownloadManifest.created_at must be a string")
-    if not isinstance(data.get("segments"), list):
+    raw_segments = data.get("segments")
+    if not isinstance(raw_segments, list):
         raise ValueError("DownloadManifest.segments must be a list")
+    # S32A: rich metadata fields
+    media_type = data.get("media_type")
+    if media_type is not None and not isinstance(media_type, str):
+        raise ValueError("DownloadManifest.media_type must be a string or null")
+    variant = data.get("variant")
+    if variant is not None and not isinstance(variant, dict):
+        raise ValueError("DownloadManifest.variant must be an object or null")
+    companion_audio_url = data.get("companion_audio_url")
+    if companion_audio_url is not None and not isinstance(companion_audio_url, str):
+        raise ValueError("DownloadManifest.companion_audio_url must be a string or null")
+    is_live = data.get("is_live", False)
+    if not isinstance(is_live, bool):
+        raise ValueError("DownloadManifest.is_live must be a boolean")
+    codecs = data.get("codecs")
+    if codecs is not None and not isinstance(codecs, str):
+        raise ValueError("DownloadManifest.codecs must be a string or null")
 
-    _validate_uuid(data["download_id"], "DownloadManifest.download_id")
-    _validate_non_negative_int(data["total_size"], "DownloadManifest.total_size")
-    _validate_download_strategy(data["strategy"])
-    _validate_iso_datetime(data["created_at"], "DownloadManifest.created_at")
+    _validate_uuid(download_id, "DownloadManifest.download_id")
+    _validate_non_negative_int(total_size, "DownloadManifest.total_size")
+    _validate_download_strategy(strategy)
+    _validate_iso_datetime(created_at, "DownloadManifest.created_at")
 
     # Validate each segment
     segments = []
     seen_indices = set()
-    for seg_data in data["segments"]:
+    for seg_data in raw_segments:
+        if not isinstance(seg_data, dict):
+            raise ValueError("DownloadManifest.segments entries must be objects")
         segment = _validate_segment_record(seg_data, temp_base_dir)
         if segment.segment_index in seen_indices:
             raise ValueError(f"Duplicate segment_index: {segment.segment_index}")
@@ -186,18 +222,18 @@ def _validate_manifest(data: dict, temp_base_dir: Path) -> DownloadManifest:
         segments.append(segment)
 
     return DownloadManifest(
-        download_id=data["download_id"],
-        total_size=data["total_size"],
-        strategy=data["strategy"],
-        etag=data.get("etag"),
-        last_modified=data.get("last_modified"),
-        created_at=data["created_at"],
+        download_id=download_id,
+        total_size=total_size,
+        strategy=strategy,
+        etag=etag,
+        last_modified=last_modified,
+        created_at=created_at,
         # S32A: Load rich metadata
-        media_type=data.get("media_type"),
-        variant=data.get("variant"),
-        companion_audio_url=data.get("companion_audio_url"),
-        is_live=data.get("is_live", False),
-        codecs=data.get("codecs"),
+        media_type=media_type,
+        variant=variant,
+        companion_audio_url=companion_audio_url,
+        is_live=is_live,
+        codecs=codecs,
         segments=segments,
     )
 
@@ -258,7 +294,7 @@ class JsonManifestStorage:
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 logger.info(f"Deleted old temp dir {temp_dir.name} to enforce quota")
 
-    def _acquire_lock(self, path: Path, exclusive: bool = False) -> IO:
+    def _acquire_lock(self, path: Path, exclusive: bool = False) -> IO[str]:
         """Acquire a file lock for the manifest.
         
         Uses a separate .lock file to avoid issues with locking the actual manifest file.
@@ -287,7 +323,7 @@ class JsonManifestStorage:
         
         return lock_file
 
-    def _release_lock(self, lock_file: IO) -> None:
+    def _release_lock(self, lock_file: IO[str]) -> None:
         """Release a file lock."""
         try:
             if os.name == "nt":
@@ -305,7 +341,7 @@ class JsonManifestStorage:
         tmp_path = path.with_suffix(".tmp")
 
         # Validate manifest before saving
-        data = asdict(manifest)
+        data = cast("dict[str, object]", asdict(manifest))
         _validate_manifest(data, self._temp_base_dir)
         
         lock_file = None
