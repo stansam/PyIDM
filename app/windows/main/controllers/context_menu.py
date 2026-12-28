@@ -33,6 +33,7 @@ class TableContextMenuController:
         on_open_folder: Callable[[Path], None],
         on_open_file: Callable[[Path], None],
         on_copy_link: Callable[[str], None],
+        on_refresh_link: Callable[[], None],
         on_select_completed: Callable[[], None],
         on_select_failed: Callable[[], None],
         on_select_all: Callable[[], None],
@@ -86,6 +87,12 @@ class TableContextMenuController:
             "Copy Download Link",
             lambda: on_copy_link(download.url.raw),
         )
+        if download.status in (DownloadStatus.FAILED, DownloadStatus.PAUSED):
+            menu.addAction(
+                icons.get(IconName.REFRESH, IconColor.SECONDARY, IconSize.COMPACT),
+                "Refresh Link...",
+                on_refresh_link,
+            )
         menu.addSeparator()
 
         menu.addAction(

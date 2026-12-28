@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.entities.segment import DownloadSegment
 from app.domain.downloads.enums.download_status import DownloadStatus
+from app.domain.downloads.enums.failure_category import FailureCategory
 from app.domain.downloads.enums.strategy import DownloadStrategy
 from app.domain.downloads.interfaces.progress_reporter import ProgressReporter
 from app.domain.downloads.interfaces.repositories import (
@@ -320,6 +321,8 @@ class DownloadOrchestrator:
                     progress_callback=self._progress_persister.record_chunk,
                     speed_limiter=self.speed_limiter,
                     retry_policy=self.download.retry_policy,
+                    etag=self.download.etag,
+                    last_modified=self.download.last_modified,
                 )
                 for seg in segments
                 if not seg.is_complete
@@ -407,8 +410,29 @@ class DownloadOrchestrator:
             if self.cancel_event.is_set() or self.download.status == DownloadStatus.CANCELLED:
                 return False
             cat = ErrorClassifier.classify(ex)
+            if cat == FailureCategory.RESOURCE_CHANGED:
+                self._reset_after_resource_changed()
             self.download.mark_failed(str(ex), cat)
             self.download_repo.save(self.download)
             if self.progress_reporter:
                 self.progress_reporter.report_error(self.download.id, str(ex))
             return False
+
+    def _reset_after_resource_changed(self) -> None:
+        """Discard stale segment/manifest state after a resume detected a changed resource.
+
+        The partial bytes on disk can no longer be trusted to belong to the current
+        representation, so they are purged; a future resume (plain retry, or after
+        Download.refresh_link) starts a full fresh inspect-and-download instead of
+        appending at an offset that no longer matches.
+        """
+        segments = self.segment_repo.get_by_download_id(self.download.id)
+        for seg in segments:
+            if seg.temp_file_path and seg.temp_file_path.exists():
+                seg.temp_file_path.unlink(missing_ok=True)
+        self.segment_repo.delete_by_download_id(self.download.id)
+        self.manifest_storage.delete(self.download.id)
+        self.download.total_size = -1
+        self.download.downloaded_bytes = 0
+        self.download.etag = None
+        self.download.last_modified = None

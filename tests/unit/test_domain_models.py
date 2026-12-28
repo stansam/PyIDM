@@ -168,6 +168,30 @@ def test_download_entity_lifecycle() -> None:
     assert current_status == DownloadStatus.PAUSED
 
 
+def test_download_refresh_link_clears_validators_but_keeps_progress() -> None:
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/old-link.zip"),
+        destination_directory=Path("/tmp"),
+        filename="test.zip",
+        total_size=1000,
+        downloaded_bytes=400,
+        etag='"stale-etag"',
+        last_modified="Mon, 01 Jan 2024 00:00:00 GMT",
+        status=DownloadStatus.FAILED,
+    )
+
+    new_url = DownloadUrl.parse("https://example.com/new-link.zip")
+    dl.refresh_link(new_url)
+
+    assert dl.url == new_url
+    assert dl.etag is None
+    assert dl.last_modified is None
+    # Progress and status are untouched; caller decides when to resume
+    assert dl.downloaded_bytes == 400
+    assert dl.status == DownloadStatus.FAILED
+
+
 def test_download_segment_lifecycle() -> None:
     seg = DownloadSegment(
         id=create_segment_id(),

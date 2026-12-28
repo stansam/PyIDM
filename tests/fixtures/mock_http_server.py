@@ -37,6 +37,17 @@ class MockHttpHandler(BaseHTTPRequestHandler):
             self.wfile.write(self.payload)
             return
 
+        if_range = self.headers.get("If-Range")
+        if if_range and if_range != self.etag:
+            # Validator stale: server ignores Range and returns the full, current body.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.send_header("ETag", self.etag)
+            self.end_headers()
+            self.wfile.write(self.payload)
+            return
+
         # Parse "bytes=START-END"
         try:
             val = range_header.replace("bytes=", "").strip()

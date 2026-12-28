@@ -1,5 +1,8 @@
 """Integration tests for HTTPX streaming client against mock test server."""
 
+import pytest
+
+from app.domain.exceptions.domain_errors import ResourceChangedError
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
 from tests.fixtures.mock_http_server import MockHttpHandler, MockHttpServer
 
@@ -26,6 +29,61 @@ def test_http_stream_client_range_inspection() -> None:
         data2 = b"".join(chunks2)
         assert len(data2) == 1000
         assert data2 == MockHttpHandler.payload[1000:2000]
+
+        client.close()
+    finally:
+        server.stop()
+
+
+def test_stream_range_resumes_normally_when_etag_matches() -> None:
+    server = MockHttpServer()
+    server.start()
+    try:
+        client = HttpStreamClient()
+        etag = MockHttpHandler.etag
+
+        chunks = list(
+            client.stream_range(server.url, start_byte=1000, end_byte=1999, etag=etag)
+        )
+        data = b"".join(chunks)
+        assert data == MockHttpHandler.payload[1000:2000]
+
+        client.close()
+    finally:
+        server.stop()
+
+
+def test_stream_range_raises_when_resource_changed_since_etag_was_recorded() -> None:
+    server = MockHttpServer()
+    server.start()
+    try:
+        client = HttpStreamClient()
+        stale_etag = '"stale-etag-from-before-the-change"'
+        assert stale_etag != MockHttpHandler.etag
+
+        stream = client.stream_range(server.url, start_byte=1000, end_byte=1999, etag=stale_etag)
+        with pytest.raises(ResourceChangedError):
+            list(stream)
+
+        client.close()
+    finally:
+        server.stop()
+
+
+def test_stream_range_does_not_send_if_range_from_byte_zero() -> None:
+    # start_byte == 0 is a fresh request, not a resume; a stale/absent etag must
+    # not block it, even though it would mismatch If-Range semantics.
+    server = MockHttpServer()
+    server.start()
+    try:
+        client = HttpStreamClient()
+        chunks = list(
+            client.stream_range(
+                server.url, start_byte=0, end_byte=999, etag='"totally-wrong-etag"'
+            )
+        )
+        data = b"".join(chunks)
+        assert data == MockHttpHandler.payload[0:1000]
 
         client.close()
     finally:

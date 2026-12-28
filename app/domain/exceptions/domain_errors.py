@@ -59,3 +59,15 @@ class InvalidFilenameError(PyIDMDomainError):
         super().__init__(f"Invalid destination filename '{filename}': {reason}")
         self.filename = filename
         self.reason = reason
+
+
+class ResourceChangedError(PyIDMDomainError):
+    """Raised when a resumed download's remote resource no longer matches the
+    ETag/Last-Modified validator recorded for it, signalling that the bytes
+    already saved to disk can no longer be trusted to belong to the same file."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(
+            f"Resource at '{url}' changed since it was last downloaded; cannot safely resume"
+        )
+        self.url = url

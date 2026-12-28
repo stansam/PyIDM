@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMessageBox, QWidget
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.interfaces.repositories import SegmentRepository
@@ -40,6 +40,22 @@ class DownloadActionsController:
                 connection_count=conns,
             )
         return None
+
+    @staticmethod
+    def prompt_refresh_link(parent: QWidget, download: Download) -> str | None:
+        """Prompt for a replacement URL for a stalled download; return it, or None if cancelled."""
+        new_url, ok = QInputDialog.getText(
+            parent,
+            "Refresh Download Link",
+            f"'{download.filename}' failed or stalled on its current link.\n"
+            "Enter a new URL to resume the same download from it:",
+            QLineEdit.EchoMode.Normal,
+            download.url.raw,
+        )
+        if not ok:
+            return None
+        new_url = new_url.strip()
+        return new_url or None
 
     @staticmethod
     def prompt_confirm_delete(parent: QWidget, filename: str) -> bool:

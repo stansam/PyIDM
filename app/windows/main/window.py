@@ -521,6 +521,24 @@ class MainWindow(QMainWindow):
         if dl is not None:
             self.container.download_manager.cancel_download(dl.id)
 
+    def _on_refresh_link_selected(self) -> None:
+        dl = self._get_selected_download()
+        if dl is None:
+            return
+        new_url = self._actions_ctrl.prompt_refresh_link(self, dl)
+        if new_url is None:
+            return
+        if self.container.download_manager.refresh_download_link(dl.id, new_url):
+            self.container.download_manager.start_download(dl.id)
+            self._refresh_downloads()
+        else:
+            QMessageBox.warning(
+                self,
+                "Refresh Link Failed",
+                "Could not update the download link. It may be invalid, or the "
+                "download may currently be active.",
+            )
+
     def _on_delete_selected(self) -> None:
         dl = self._get_selected_download()
         if dl is None:
@@ -580,6 +598,7 @@ class MainWindow(QMainWindow):
             on_open_folder=self._open_folder,
             on_open_file=self._open_file,
             on_copy_link=self._copy_link,
+            on_refresh_link=self._on_refresh_link_selected,
             on_select_completed=self._select_completed,
             on_select_failed=self._select_failed,
             on_select_all=self.table_view.selectAll,

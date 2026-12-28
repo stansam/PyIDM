@@ -88,6 +88,18 @@ class Download:
         for next_status in path:
             self.transition_to(next_status)
 
+    def refresh_link(self, new_url: DownloadUrl) -> None:
+        """Replace the source URL, e.g. after the original link expired or broke.
+
+        Clears the stored ETag/Last-Modified so the next resume validates against
+        the new URL's current representation instead of comparing it to the old
+        link's. Downloaded bytes and segment layout are left untouched so an
+        in-progress download can continue from where it left off.
+        """
+        self.url = new_url
+        self.etag = None
+        self.last_modified = None
+
     def mark_failed(self, message: str, category: FailureCategory) -> None:
         self.error_message = message
         self.error_category = category

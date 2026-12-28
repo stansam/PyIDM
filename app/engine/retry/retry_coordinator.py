@@ -9,6 +9,7 @@ import httpx
 
 from app.domain.downloads.enums.failure_category import FailureCategory
 from app.domain.downloads.value_objects.retry_policy import RetryPolicy
+from app.domain.exceptions.domain_errors import ResourceChangedError
 
 
 class ErrorClassifier:
@@ -16,6 +17,8 @@ class ErrorClassifier:
 
     @staticmethod
     def classify(exc: Exception) -> FailureCategory:
+        if isinstance(exc, ResourceChangedError):
+            return FailureCategory.RESOURCE_CHANGED
         if isinstance(
             exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, TimeoutError)
         ):

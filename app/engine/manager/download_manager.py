@@ -11,7 +11,8 @@ from app.domain.downloads.interfaces.repositories import (
     SegmentRepository,
 )
 from app.domain.downloads.value_objects.ids import DownloadId
-from app.domain.exceptions.domain_errors import InvalidTransitionError
+from app.domain.downloads.value_objects.url import DownloadUrl
+from app.domain.exceptions.domain_errors import InvalidTransitionError, InvalidUrlError
 from app.engine.downloader.orchestrator import DownloadOrchestrator
 from app.engine.monitoring.token_bucket import TokenBucket
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
@@ -113,6 +114,35 @@ class DownloadManager:
                 return False
             self.download_repo.save(dl)
             return True
+
+    def refresh_download_link(self, download_id: DownloadId, new_url: str) -> bool:
+        """Point a stalled/failed download at a new URL, preserving its partial progress.
+
+        Refuses to act on a download that is currently running; the caller should
+        start/resume it afterward if it should continue right away.
+        """
+        if self.is_active(download_id):
+            return False
+
+        dl = self.download_repo.get_by_id(download_id)
+        if not dl:
+            return False
+        if dl.status not in (
+            DownloadStatus.FAILED,
+            DownloadStatus.PAUSED,
+            DownloadStatus.CANCELLED,
+            DownloadStatus.PENDING,
+        ):
+            return False
+
+        try:
+            parsed_url = DownloadUrl.parse(new_url)
+        except InvalidUrlError:
+            return False
+
+        dl.refresh_link(parsed_url)
+        self.download_repo.save(dl)
+        return True
 
     def resume_download(self, download_id: DownloadId) -> bool:
         """Explicitly resume a paused download."""

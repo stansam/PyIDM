@@ -7,6 +7,7 @@ from collections.abc import Iterator
 import httpx
 
 from app.domain.downloads.value_objects.headers import HttpHeaders
+from app.domain.exceptions.domain_errors import ResourceChangedError
 from app.infrastructure.networking.response_metadata import HttpResponseMetadata
 from app.shared.constants import (
     DEFAULT_CHUNK_SIZE_BYTES,
@@ -93,12 +94,28 @@ class HttpStreamClient:
         end_byte: int,
         custom_headers: HttpHeaders | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
+        etag: str | None = None,
+        last_modified: str | None = None,
     ) -> Iterator[bytes]:
-        """Stream chunks for an inclusive byte range [start_byte, end_byte]."""
+        """Stream chunks for an inclusive byte range [start_byte, end_byte].
+
+        When resuming (start_byte > 0) and a prior etag/last_modified is known,
+        sends If-Range so the server returns 206 only if the resource is still
+        the one those bytes were recorded against. A 200 response then means the
+        resource changed (or ranges aren't honored) and is raised rather than
+        silently written at the wrong offset.
+        """
         headers = custom_headers.to_dict() if custom_headers else {}
         headers["Range"] = f"bytes={start_byte}-{end_byte}"
+        if start_byte > 0:
+            if etag:
+                headers["If-Range"] = etag
+            elif last_modified:
+                headers["If-Range"] = last_modified
 
         with self._client.stream("GET", url, headers=headers) as response:
+            if start_byte > 0 and response.status_code == 200:
+                raise ResourceChangedError(url)
             response.raise_for_status()
             for chunk in response.iter_bytes(chunk_size=chunk_size):
                 if chunk:

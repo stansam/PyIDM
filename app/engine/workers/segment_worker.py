@@ -30,6 +30,8 @@ class SegmentWorker:
         chunk_size: int = DEFAULT_CHUNK_SIZE_BYTES,
         retry_policy: RetryPolicy | None = None,
         custom_headers: HttpHeaders | None = None,
+        etag: str | None = None,
+        last_modified: str | None = None,
     ) -> None:
         self.segment = segment
         self.url = url
@@ -41,6 +43,8 @@ class SegmentWorker:
         self.chunk_size = chunk_size
         self.retry_policy = retry_policy or RetryPolicy()
         self.custom_headers = custom_headers
+        self.etag = etag
+        self.last_modified = last_modified
         self._retry_coordinator = RetryCoordinator(cancel_event)
 
     def run(self) -> bool:
@@ -83,6 +87,8 @@ class SegmentWorker:
                         end_byte=end_offset,
                         custom_headers=self.custom_headers,
                         chunk_size=self.chunk_size,
+                        etag=self.etag,
+                        last_modified=self.last_modified,
                     )
 
                     for chunk in stream:
