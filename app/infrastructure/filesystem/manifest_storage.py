@@ -14,6 +14,7 @@ from typing import IO, cast
 from app.domain.downloads.enums.segment_status import SegmentStatus
 from app.domain.downloads.enums.strategy import DownloadStrategy
 from app.domain.downloads.value_objects.ids import DownloadId
+from app.infrastructure.filesystem.file_lock import acquire_lock, release_lock
 from app.shared.constants import DEFAULT_MANIFEST_NAME
 
 
@@ -295,45 +296,12 @@ class JsonManifestStorage:
                 logger.info(f"Deleted old temp dir {temp_dir.name} to enforce quota")
 
     def _acquire_lock(self, path: Path, exclusive: bool = False) -> IO[str]:
-        """Acquire a file lock for the manifest.
-        
-        Uses a separate .lock file to avoid issues with locking the actual manifest file.
-        On Windows, uses msvcrt.locking; on Unix, uses fcntl.flock.
-        """
-        lock_path = path.with_suffix(".lock")
-        lock_path.touch(exist_ok=True)
-        lock_file = open(lock_path, "r+")
-        
-        try:
-            if os.name == "nt":
-                import msvcrt
-                if exclusive:
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBRLCK, 1)
-            else:
-                import fcntl
-                if exclusive:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                else:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH)
-        except Exception:
-            lock_file.close()
-            raise
-        
-        return lock_file
+        """Acquire a file lock for the manifest. See `file_lock.acquire_lock`."""
+        return acquire_lock(path, exclusive=exclusive)
 
     def _release_lock(self, lock_file: IO[str]) -> None:
-        """Release a file lock."""
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-        finally:
-            lock_file.close()
+        """Release a file lock. See `file_lock.release_lock`."""
+        release_lock(lock_file)
 
     def save(self, manifest: DownloadManifest) -> None:
         path = self.get_manifest_path(DownloadId(Path(manifest.download_id).name))  # type: ignore[arg-type]

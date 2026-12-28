@@ -27,6 +27,7 @@ class AppSettings(BaseSettings):
     default_connections: int = DEFAULT_CONNECTIONS_PER_DOWNLOAD
     chunk_size_bytes: int = DEFAULT_CHUNK_SIZE_BYTES
     global_speed_limit_bps: int | None = None
+    live_stream_max_duration_minutes: int | None = None
     theme: str = "dark"
     enable_clipboard_monitor: bool = False
     show_browser_download_dialog: bool = True

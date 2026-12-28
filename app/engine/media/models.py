@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from app.engine.media.segment_ref import MediaSegmentRef
+
 
 class MediaType(StrEnum):
     """Categorization of detected media streams or files."""
@@ -46,6 +48,28 @@ class MediaVariant:
             mb = self.estimated_size_bytes / (1024 * 1024)
             parts.append(f"~{mb:.1f} MB")
         return " • ".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class HlsMediaPlaylist:
+    """Parsed result of an HLS *media* (per-variant) playlist's segment list."""
+
+    segments: list[MediaSegmentRef]
+    is_live: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DashRepresentationSegments:
+    """Parsed result of one DASH Representation's segment list.
+
+    `ManifestParser.parse_dash_segments()` returns `None` instead of this
+    (rather than an empty instance) for `SegmentBase`/no-template addressing,
+    where the Representation is one byte-range-indexed resource better
+    fetched as a whole file than parsed segment-by-segment.
+    """
+
+    segments: list[MediaSegmentRef]
+    is_live: bool
 
 
 @dataclass(frozen=True, slots=True)

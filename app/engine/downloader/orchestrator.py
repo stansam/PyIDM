@@ -20,6 +20,7 @@ from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.segment_calculator import SegmentCalculator
 from app.domain.downloads.value_objects.ids import SegmentId, create_segment_id
 from app.engine.assembly.file_assembler import FileAssembler
+from app.engine.backends.base import BackendResult
 from app.engine.backends.factory import DownloadBackendFactory
 from app.engine.monitoring.progress_aggregator import ProgressAggregator
 from app.engine.validation.download_validator import DownloadValidator
@@ -104,6 +105,7 @@ class DownloadOrchestrator:
         progress_reporter: ProgressReporter | None = None,
         speed_limiter: TokenBucket | None = None,
         worker_pool: WorkerPool | None = None,
+        live_cap_seconds: float | None = None,
     ) -> None:
         self.download = download
         self.download_repo = download_repo
@@ -112,6 +114,7 @@ class DownloadOrchestrator:
         self.http_client = http_client
         self.progress_reporter = progress_reporter
         self.speed_limiter = speed_limiter
+        self.live_cap_seconds = live_cap_seconds
         self.per_download_speed_limiter: TokenBucket | None = (
             TokenBucket(float(download.speed_limit_bps)) if download.speed_limit_bps else None
         )
@@ -174,10 +177,23 @@ class DownloadOrchestrator:
                         self.download.id, DownloadStatus.DOWNLOADING
                     )
 
-                ok = backend.execute(
-                    self.download, self.cancel_event, self.progress_reporter
+                result = backend.execute(
+                    self.download,
+                    self.cancel_event,
+                    self.pause_event,
+                    self.http_client,
+                    self.progress_reporter,
+                    live_cap_seconds=self.live_cap_seconds if self.download.is_live else None,
                 )
-                if not ok or self.cancel_event.is_set():
+                if result is BackendResult.PAUSED:
+                    self.download.set_status(DownloadStatus.PAUSED)
+                    self.download_repo.save(self.download)
+                    if self.progress_reporter:
+                        self.progress_reporter.report_status_change(
+                            self.download.id, DownloadStatus.PAUSED
+                        )
+                    return False
+                if result is not BackendResult.COMPLETED:
                     self.download.set_status(DownloadStatus.CANCELLED)
                     self.download_repo.save(self.download)
                     if self.progress_reporter:

@@ -56,6 +56,7 @@ class Container:
             progress_reporter=self.signal_emitter,
             max_active_downloads=self.settings.max_concurrent_downloads,
             global_speed_limit_bps=self.settings.global_speed_limit_bps,
+            live_stream_max_duration_minutes=self.settings.live_stream_max_duration_minutes,
         )
 
         self.queue_manager = QueueManager(
@@ -90,6 +91,9 @@ class Container:
         scalar config at construction time and otherwise have no live effect (UI-04)."""
         self.download_manager.max_active_downloads = self.settings.max_concurrent_downloads
         self.download_manager.set_global_speed_limit(self.settings.global_speed_limit_bps)
+        self.download_manager.live_stream_max_duration_minutes = (
+            self.settings.live_stream_max_duration_minutes
+        )
 
         self.queue_manager.max_global_concurrent = self.settings.max_concurrent_downloads
         default_queue = self.queue_manager.get_queue(self.default_queue_id)

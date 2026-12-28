@@ -106,6 +106,12 @@ class SettingsDialog(QDialog):
         self.speed_limit_spin.setValue(self.settings.global_speed_limit_bps or 0)
         eng_form.addRow("Global Download Speed Limit:", self.speed_limit_spin)
 
+        self.live_cap_spin = QSpinBox()
+        self.live_cap_spin.setRange(0, 100_000)
+        self.live_cap_spin.setSuffix(" min (0 = Unlimited)")
+        self.live_cap_spin.setValue(self.settings.live_stream_max_duration_minutes or 0)
+        eng_form.addRow("Live Stream Recording Limit:", self.live_cap_spin)
+
         tabs.addTab(
             engine_tab,
             self.icons.get(IconName.DOWNLOAD, IconColor.PRIMARY, IconSize.SIDEBAR),
@@ -234,6 +240,8 @@ class SettingsDialog(QDialog):
         self.settings.default_connections = self.conns_per_dl_spin.value()
         limit_val = self.speed_limit_spin.value()
         self.settings.global_speed_limit_bps = limit_val if limit_val > 0 else None
+        live_cap_val = self.live_cap_spin.value()
+        self.settings.live_stream_max_duration_minutes = live_cap_val if live_cap_val > 0 else None
         self.settings.api_port = self.api_port_spin.value()
         self.settings.show_browser_download_dialog = self.browser_dialog_check.isChecked()
         theme_map = {0: "dark", 1: "light", 2: "system"}

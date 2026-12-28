@@ -32,6 +32,7 @@ class DownloadManager:
         progress_reporter: ProgressReporter | None = None,
         max_active_downloads: int = 3,
         global_speed_limit_bps: int | None = None,
+        live_stream_max_duration_minutes: int | None = None,
     ) -> None:
         self.download_repo = download_repo
         self.segment_repo = segment_repo
@@ -39,6 +40,7 @@ class DownloadManager:
         self.http_client = http_client
         self.progress_reporter = progress_reporter
         self.max_active_downloads = max_active_downloads
+        self.live_stream_max_duration_minutes = live_stream_max_duration_minutes
 
         self._active_orchestrators: dict[DownloadId, DownloadOrchestrator] = {}
         self._orchestrator_threads: dict[DownloadId, threading.Thread] = {}
@@ -75,6 +77,11 @@ class DownloadManager:
                 http_client=self.http_client,
                 progress_reporter=self.progress_reporter,
                 speed_limiter=self._speed_limiter,
+                live_cap_seconds=(
+                    self.live_stream_max_duration_minutes * 60
+                    if self.live_stream_max_duration_minutes
+                    else None
+                ),
             )
 
             self._active_orchestrators[download_id] = orchestrator
