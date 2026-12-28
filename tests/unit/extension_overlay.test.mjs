@@ -655,6 +655,123 @@ test("Service worker classifies host not found, forbidden, launcher exit, invali
   delete globalThis.chrome;
 });
 
+test("EXT-01: falls back to the loopback REST API once native messaging breaks, using credentials cached from an earlier successful round trip", async () => {
+  function mockUnavailableChrome() {
+    globalThis.chrome = { runtime: {} }; // no connectNative -> PYIDM_UNAVAILABLE
+    serviceWorker._resetForTesting();
+  }
+
+  // 1. Never connected this session -> no cached credentials -> no fetch attempt at all.
+  mockUnavailableChrome();
+  let fetchCalls = 0;
+  globalThis.fetch = () => {
+    fetchCalls++;
+    throw new Error("fetch should not be called without cached credentials");
+  };
+  const noCacheRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+  });
+  assert.equal(noCacheRes.error_code, serviceWorker.ERROR_CODES.PYIDM_UNAVAILABLE);
+  assert.equal(fetchCalls, 0);
+
+  // 2. A credential-bearing response (e.g. an earlier PING) populates the cache.
+  serviceWorker.cacheLoopbackCredentials({ loopback_api_port: 8743, loopback_api_key: "secret-1" });
+
+  // 3. Native messaging is unavailable again; the cached credentials let it
+  // fall back to POSTing the loopback REST API directly instead of just
+  // giving up with PYIDM_UNAVAILABLE.
+  let lastFetch = null;
+  globalThis.fetch = async (url, init) => {
+    lastFetch = { url, init };
+    return {
+      status: 200,
+      json: async () => ({ status: "enqueued", download_id: "dl-rest-1", filename: "v.mp4" }),
+    };
+  };
+  const fallbackRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+    filename: "v.mp4",
+  });
+  assert.equal(fallbackRes.type, "DOWNLOAD_ACCEPTED");
+  assert.equal(fallbackRes.download_id, "dl-rest-1");
+  assert.equal(lastFetch.url, "http://127.0.0.1:8743/api/v1/downloads");
+  assert.equal(lastFetch.init.headers["X-PyIDM-Key"], "secret-1");
+  const sentBody = JSON.parse(lastFetch.init.body);
+  assert.equal(sentBody.url, "https://cdn.example.com/v.mp4");
+
+  // 4. A "cancelled" REST response (dialog declined) maps to DOWNLOAD_REJECTED.
+  globalThis.fetch = async () => ({
+    status: 200,
+    json: async () => ({ status: "cancelled" }),
+  });
+  const cancelledRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+  });
+  assert.equal(cancelledRes.type, "DOWNLOAD_REJECTED");
+  assert.equal(cancelledRes.error_code, serviceWorker.ERROR_CODES.REQUEST_CANCELLED);
+
+  // 5. A 401 (stale/rotated secret) clears the cache so it stops being retried.
+  globalThis.fetch = async () => ({
+    status: 401,
+    json: async () => ({ detail: "Invalid API key" }),
+  });
+  const authFailedRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+  });
+  assert.equal(authFailedRes.error_code, "AUTH_FAILED");
+
+  fetchCalls = 0;
+  globalThis.fetch = () => {
+    fetchCalls++;
+    throw new Error("fetch should not be called after the cache was cleared");
+  };
+  const afterClearRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+  });
+  assert.equal(afterClearRes.error_code, serviceWorker.ERROR_CODES.PYIDM_UNAVAILABLE);
+  assert.equal(fetchCalls, 0);
+
+  // 6. A rejection the host itself issued (a working channel, application-
+  // level "no") must never trigger the REST fallback, unlike a broken-
+  // channel error -- the host already answered, so retrying elsewhere would
+  // just mask its answer.
+  let onMsg = null;
+  globalThis.chrome = {
+    runtime: {
+      lastError: null,
+      connectNative: () => ({
+        onMessage: { addListener: (fn) => (onMsg = fn) },
+        onDisconnect: { addListener: () => {} },
+        postMessage: (msg) =>
+          queueMicrotask(() =>
+            onMsg({
+              type: "DOWNLOAD_REJECTED",
+              request_id: msg.request_id,
+              error_code: "DESKTOP_NOT_RUNNING",
+              reason: "Desktop app is not running and a dialog is required.",
+              loopback_api_port: 8743,
+              loopback_api_key: "secret-2",
+            })
+          ),
+      }),
+    },
+  };
+  serviceWorker._resetForTesting();
+  let restFetchCalled = false;
+  globalThis.fetch = () => {
+    restFetchCalled = true;
+    throw new Error("fetch should not be called for an application-level rejection");
+  };
+  const rejectedRes = await serviceWorker.sendToDesktop("ENQUEUE_MEDIA_DOWNLOAD", {
+    url: "https://cdn.example.com/v.mp4",
+  });
+  assert.equal(rejectedRes.error_code, "DESKTOP_NOT_RUNNING");
+  assert.equal(restFetchCalled, false);
+
+  delete globalThis.chrome;
+  delete globalThis.fetch;
+});
+
 test("createPyIDM bootstrap wires coordinator, overlayManager, and iframe page URL end-to-end", async () => {
   const { doc, win } = createFakeEnvironment({ inIframe: true });
   const sent = [];

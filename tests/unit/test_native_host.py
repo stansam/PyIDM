@@ -70,6 +70,35 @@ def test_native_host_read_write_multiple_requests(tmp_path: Path) -> None:
     assert rem2 == b""
 
 
+def test_native_host_piggybacks_loopback_credentials_on_every_response(
+    tmp_path: Path,
+) -> None:
+    """EXT-01: the extension has no other channel to learn the loopback REST
+    API's port/secret (a random, rotatable value persisted only in the
+    desktop app's own settings file), so it must ride along on every native
+    messaging response for the extension to be able to cache it and later
+    fall back to the REST API directly if the native channel itself breaks."""
+    container = _make_container(tmp_path)
+
+    in_buffer = io.BytesIO(
+        _frame_message({"type": "PING", "request_id": "1"})
+        + _frame_message({"type": "UNKNOWN_TYPE", "request_id": "2"})
+    )
+    out_buffer = io.BytesIO()
+
+    host = NativeMessagingHost(container, in_stream=in_buffer, out_stream=out_buffer)
+    host.run_loop()
+
+    out_bytes = out_buffer.getvalue()
+    out1, rem1 = _unframe_message(out_bytes)
+    out2, rem2 = _unframe_message(rem1)
+
+    for out in (out1, out2):
+        assert out["loopback_api_port"] == container.settings.api_port
+        assert out["loopback_api_key"] == container.settings.api_secret_key
+    assert rem2 == b""
+
+
 def test_native_host_malformed_framing_and_invalid_json(tmp_path: Path) -> None:
     container = _make_container(tmp_path)
 

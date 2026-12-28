@@ -5,7 +5,9 @@
  *  - Frame-scoped delivery of sniffer observations (QUERY_FRAME_MEDIA / MEDIA_OBSERVED with {frameId}).
  *  - Frame identity (FRAME_HELLO) and child -> parent candidate relay (RELAY_TO_PARENT -> FRAME_RELAY).
  *  - Manifest text fetching for the content-side ManifestExtractor (FETCH_MANIFEST).
- *  - Desktop delivery over Native Messaging (com.pyidm.native.host) with structured error reporting.
+ *  - Desktop delivery over Native Messaging (com.pyidm.native.host) with structured error reporting,
+ *    falling back to the desktop GUI's loopback REST API directly if that channel itself breaks
+ *    mid-session (EXT-01) using credentials cached from an earlier successful round trip.
  *
  * Bundled after sniffer.js by build.py (initStreamSniffer / getFrameMedia come from there).
  */
@@ -15,6 +17,10 @@ const NATIVE_TIMEOUT_MS = 65000;
 const MANIFEST_FETCH_TIMEOUT_MS = 10000;
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 const MAX_RELAY_CANDIDATES = 40;
+// Must match app/shared/constants.py::API_KEY_HEADER_NAME.
+const LOOPBACK_API_KEY_HEADER = "X-PyIDM-Key";
+const LOOPBACK_FETCH_TIMEOUT_MS = 65000;
+const LOOPBACK_STORAGE_KEY = "pyidmLoopbackCredentials";
 
 const ERROR_CODES = Object.freeze({
   HOST_NOT_REGISTERED: "HOST_NOT_REGISTERED",
@@ -33,10 +39,69 @@ const PERMANENT_HOST_ERRORS = new Set([
   ERROR_CODES.HOST_LAUNCH_FAILED,
 ]);
 
+// EXT-01: these error codes mean the native messaging *channel* itself never
+// reached the host (or the host died), as opposed to the host responding
+// with an application-level rejection -- only these are worth retrying via
+// the loopback REST API directly.
+const NATIVE_CHANNEL_BROKEN_ERRORS = new Set([
+  ERROR_CODES.HOST_NOT_REGISTERED,
+  ERROR_CODES.HOST_FORBIDDEN,
+  ERROR_CODES.HOST_LAUNCH_FAILED,
+  ERROR_CODES.CONNECTION_LOST,
+  ERROR_CODES.PYIDM_UNAVAILABLE,
+]);
+
 // Native messaging port state
 let nativePort = null;
 const pendingRequests = new Map(); // request_id -> { resolve, timer }
 let requestCounter = 0;
+
+// EXT-01: loopback REST API credentials cached from the last successful
+// native-messaging round trip ({ port, key } or null). Native messaging has
+// no "unconfigured" fallback -- if it has never once worked this session,
+// there is no channel to have learned this secret from, so there is nothing
+// to fall back to either; that case still surfaces as PYIDM_UNAVAILABLE,
+// same as before this existed.
+let cachedLoopback = null;
+
+function sessionStorage() {
+  return typeof chrome !== "undefined" && chrome.storage && chrome.storage.session
+    ? chrome.storage.session
+    : null;
+}
+
+const initialStorage = sessionStorage();
+if (initialStorage) {
+  initialStorage
+    .get(LOOPBACK_STORAGE_KEY)
+    .then((result) => {
+      const cached = result && result[LOOPBACK_STORAGE_KEY];
+      if (cached && typeof cached.port === "number" && typeof cached.key === "string") {
+        cachedLoopback = cached;
+      }
+    })
+    .catch(() => {});
+}
+
+function cacheLoopbackCredentials(response) {
+  if (
+    !response ||
+    typeof response.loopback_api_port !== "number" ||
+    typeof response.loopback_api_key !== "string" ||
+    !response.loopback_api_key
+  ) {
+    return;
+  }
+  cachedLoopback = { port: response.loopback_api_port, key: response.loopback_api_key };
+  const storage = sessionStorage();
+  if (storage) storage.set({ [LOOPBACK_STORAGE_KEY]: cachedLoopback }).catch(() => {});
+}
+
+function clearCachedLoopbackCredentials() {
+  cachedLoopback = null;
+  const storage = sessionStorage();
+  if (storage) storage.remove(LOOPBACK_STORAGE_KEY).catch(() => {});
+}
 
 // ------------------------------------------------------------------ error classification
 
@@ -131,6 +196,7 @@ function connectNativePort() {
 
 function handleNativeMessage(response) {
   if (!response || typeof response !== "object") return;
+  cacheLoopbackCredentials(response);
   const reqId = response.request_id;
   const entry = reqId && pendingRequests.get(reqId);
   if (!entry) return;
@@ -243,7 +309,126 @@ function cleanFilename(name) {
 }
 
 /**
- * Deliver a download to the desktop app via Native Messaging.
+ * EXT-01: fall back to the desktop GUI's loopback REST API directly, used
+ * only once native messaging itself has proven unreachable this call. Mirrors
+ * native_host.py::_translate_desktop_response()'s response-shape translation
+ * exactly, since that function already solved "how do I turn the REST API's
+ * {status, download_id, filename} into DOWNLOAD_ACCEPTED/DOWNLOAD_REJECTED".
+ */
+async function sendViaLoopbackRest(message) {
+  const loopback = cachedLoopback;
+  if (!loopback) {
+    return {
+      type: "DOWNLOAD_REJECTED",
+      request_id: message.request_id,
+      error_code: ERROR_CODES.PYIDM_UNAVAILABLE,
+      reason: "PyIDM native host is unavailable and no cached loopback API credentials exist yet.",
+    };
+  }
+
+  const restPayload = {
+    request_id: message.request_id,
+    url: message.url,
+    filename: message.filename,
+    headers: message.headers || {},
+    page_url: message.page_url || message.referrer || "",
+    size_str: message.size_str,
+    media_type: message.media_type,
+    resource_type: message.resource_type,
+    width: message.width,
+    height: message.height,
+    bitrate: message.bitrate,
+    codecs: message.codecs,
+    is_live: message.is_live,
+    companion_audio_url: message.companion_audio_url,
+    variant: message.variant,
+    quality: message.quality,
+    container: message.container,
+    cookies: message.cookies,
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOOPBACK_FETCH_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${loopback.port}/api/v1/downloads`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        [LOOPBACK_API_KEY_HEADER]: loopback.key,
+      },
+      body: JSON.stringify(restPayload),
+    });
+  } catch (err) {
+    return {
+      type: "DOWNLOAD_REJECTED",
+      request_id: message.request_id,
+      error_code: ERROR_CODES.PYIDM_UNAVAILABLE,
+      reason:
+        (err && err.name) === "AbortError"
+          ? "PyIDM desktop app did not respond via the loopback API (timed out)."
+          : "PyIDM desktop app is not reachable via the loopback API either.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let body = {};
+  try {
+    body = await res.json();
+  } catch (_err) {
+    body = {};
+  }
+
+  if (res.status === 200) {
+    const statusVal = typeof body.status === "string" ? body.status.toLowerCase() : "";
+    if (statusVal === "cancelled") {
+      return {
+        type: "DOWNLOAD_REJECTED",
+        request_id: message.request_id,
+        error_code: ERROR_CODES.REQUEST_CANCELLED,
+        reason: "Download cancelled in PyIDM.",
+      };
+    }
+    if (statusVal === "prompted" || statusVal === "enqueued") {
+      return {
+        type: "DOWNLOAD_ACCEPTED",
+        request_id: message.request_id,
+        download_id: String(body.download_id || ""),
+        filename: String(body.filename || message.filename || ""),
+        status: statusVal,
+      };
+    }
+    return {
+      type: "DOWNLOAD_REJECTED",
+      request_id: message.request_id,
+      error_code: ERROR_CODES.INVALID_RESPONSE,
+      reason: `Unexpected response status from desktop app: '${statusVal}'`,
+    };
+  }
+
+  if (res.status === 401) {
+    // Stale/rotated secret -- stop retrying with it until a fresh one is cached.
+    clearCachedLoopbackCredentials();
+  }
+
+  const detail =
+    typeof body.detail === "string" && body.detail ? body.detail : `Desktop API returned HTTP ${res.status}`;
+  const errorCode =
+    res.status === 401 ? "AUTH_FAILED" : res.status === 408 ? "DIALOG_TIMEOUT" : ERROR_CODES.REQUEST_REJECTED;
+  return {
+    type: "DOWNLOAD_REJECTED",
+    request_id: message.request_id,
+    error_code: errorCode,
+    reason: detail,
+  };
+}
+
+/**
+ * Deliver a download to the desktop app via Native Messaging, falling back
+ * to the loopback REST API directly (EXT-01) if the native channel itself
+ * turns out to be broken rather than just having rejected the request.
  */
 async function sendToDesktop(type, payload, options = {}) {
   if (!payload || !isHttpUrl(payload.url)) {
@@ -282,7 +467,16 @@ async function sendToDesktop(type, payload, options = {}) {
     referrer,
   };
 
-  return sendViaNative(message, options);
+  const result = await sendViaNative(message, options);
+  if (
+    result &&
+    result.type === "DOWNLOAD_REJECTED" &&
+    NATIVE_CHANNEL_BROKEN_ERRORS.has(result.error_code) &&
+    cachedLoopback
+  ) {
+    return sendViaLoopbackRest(message);
+  }
+  return result;
 }
 
 // ------------------------------------------------------------------ frames
@@ -525,17 +719,25 @@ if (typeof module !== "undefined" && module.exports) {
     NATIVE_HOST_NAME,
     NATIVE_TIMEOUT_MS,
     ERROR_CODES,
+    NATIVE_CHANNEL_BROKEN_ERRORS,
     classifyNativeDisconnectError,
     connectNativePort,
     handleNativeMessage,
     sendViaNative,
+    sendViaLoopbackRest,
     sendToDesktop,
+    cacheLoopbackCredentials,
+    clearCachedLoopbackCredentials,
     initBackgroundListeners,
     _resetForTesting() {
       nativePort = null;
       requestCounter = 0;
+      cachedLoopback = null;
       for (const entry of pendingRequests.values()) clearTimeout(entry.timer);
       pendingRequests.clear();
+    },
+    _setCachedLoopbackForTesting(value) {
+      cachedLoopback = value;
     },
   };
 }

@@ -518,5 +518,23 @@ class NativeMessagingHost:
                     "error_code": "INTERNAL_ERROR",
                     "error": f"Native host internal error: {ex}",
                 }
-            if not self.send_message(response):
+            if not self.send_message(self._with_loopback_credentials(response)):
                 break
+
+    def _with_loopback_credentials(self, response: dict[str, object]) -> dict[str, object]:
+        """Piggyback the loopback REST API's port/secret onto every response.
+
+        EXT-01: the extension has no other channel to learn this secret (a
+        random, rotatable value persisted only in the desktop app's own
+        settings file) -- it can only be handed over here, over the native
+        messaging channel both sides already trust. The extension caches
+        whatever it last saw, so that if the native messaging channel itself
+        later breaks (host unregistered, process launch fails, port drops),
+        it can still fall back to calling the desktop GUI's own loopback
+        REST API directly instead of only ever getting PYIDM_UNAVAILABLE.
+        """
+        return {
+            **response,
+            "loopback_api_port": self.container.settings.api_port,
+            "loopback_api_key": self.container.settings.api_secret_key,
+        }

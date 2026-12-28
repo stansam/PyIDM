@@ -20,7 +20,7 @@ PyIDM provides cross-browser support across the major browser engines:
 | **Opera** | Chromium (Blink/V8) | Manifest V3 | Native Messaging (`com.pyidm.native.host`) |
 | **Mozilla Firefox** | Gecko (Spidermonkey) | Manifest V3 | Native Messaging (`com.pyidm.native.host`) |
 
-> **Note**: If Native Messaging is temporarily unconfigured or unavailable, the extension automatically falls back to PyIDM's local loopback REST API (`http://127.0.0.1:8743/api/v1/downloads`) secured with SHA-256 tokens and anti-DNS rebinding checks.
+> **Note**: The extension has no channel of its own to learn the loopback REST API's secret key (a random, rotatable value that only ever lives in PyIDM's own settings file) — so this fallback only ever helps once Native Messaging has worked at least once *this browser session*. Every native-messaging response from PyIDM piggybacks the loopback port and secret; the extension caches them, and if a later request finds the native messaging channel itself has broken (the host process is unreachable, crashed, or its registration was removed), it retries that one request against `http://127.0.0.1:8743/api/v1/downloads` directly instead of giving up. If Native Messaging has never once connected this session — e.g. it was never registered to begin with — there is nothing cached to fall back with, and the request is rejected the same way it always was.
 
 ---
 
@@ -181,6 +181,8 @@ All messages over standard I/O use the 4-byte native/little-endian binary length
 
 $$\text{Frame} = [\text{uint32 length (4 bytes)}] + [\text{JSON string in UTF-8}]$$
 
+Every response from PyIDM also carries `loopback_api_port` and `loopback_api_key`, omitted from the examples below for brevity. The extension caches these so it can fall back to the loopback REST API directly if a later request finds the native messaging channel itself has broken — see the note in section 1.
+
 ### 6.1 `PING` (Ping / Health Check)
 **Sent by Extension:**
 ```json
@@ -232,7 +234,10 @@ $$\text{Frame} = [\text{uint32 length (4 bytes)}] + [\text{JSON string in UTF-8}
 }
 ```
 
-### 6.3 `PARSE_MANIFEST` (Extract Stream Variants)
+### 6.3 `PARSE_MANIFEST` (Extract Stream Variants) — implemented, not used by the bundled extension
+
+PyIDM's native host fully implements this message type, and a third-party native-messaging client is free to use it:
+
 **Sent by Extension:**
 ```json
 {
@@ -263,6 +268,8 @@ $$\text{Frame} = [\text{uint32 length (4 bytes)}] + [\text{JSON string in UTF-8}
   ]
 }
 ```
+
+**The bundled extension itself never sends this.** It parses HLS/DASH manifests entirely client-side (`browser_extensions/src/content/core/manifest_parser.js`), using the background worker's `FETCH_MANIFEST` message only to retrieve the raw manifest text (working around page-level CORS), never to have it parsed remotely. This is deliberate, not an oversight: client-side parsing works even when PyIDM's desktop app isn't running, and it avoids a round trip the native-messaging version would need for every manifest. `PARSE_MANIFEST` is kept working on the desktop side for any other native-messaging client that wants server-side parsing instead.
 
 ---
 
