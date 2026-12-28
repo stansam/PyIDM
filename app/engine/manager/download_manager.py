@@ -48,9 +48,15 @@ class DownloadManager:
         )
 
     def start_download(self, download_id: DownloadId) -> bool:
-        """Start or resume a download task in a background worker thread."""
+        """Start or resume a download task in a background worker thread.
+
+        Refuses to start past `max_active_downloads`; the caller (typically
+        QueueManager's scheduler) is expected to retry once a slot frees up.
+        """
         with self._lock:
             if download_id in self._active_orchestrators:
+                return False
+            if len(self._active_orchestrators) >= self.max_active_downloads:
                 return False
 
             download = self.download_repo.get_by_id(download_id)
@@ -145,13 +151,24 @@ class DownloadManager:
         return True
 
     def resume_download(self, download_id: DownloadId) -> bool:
-        """Explicitly resume a paused download."""
+        """Explicitly resume a paused, pending, queued, or previously failed download.
+
+        Refuses anything else (COMPLETED, CANCELLED, or already DOWNLOADING/etc.) so a
+        stray resume action can't restart a download that isn't actually stalled.
+        """
         dl = self.download_repo.get_by_id(download_id)
         if not dl:
             return False
+        if dl.status not in (
+            DownloadStatus.PENDING,
+            DownloadStatus.QUEUED,
+            DownloadStatus.PAUSED,
+            DownloadStatus.FAILED,
+        ):
+            return False
         if dl.status == DownloadStatus.PAUSED:
             try:
-                dl.transition_to(DownloadStatus.QUEUED)
+                dl.transition_to(DownloadStatus.RESUMING)
             except InvalidTransitionError:
                 return False
             self.download_repo.save(dl)

@@ -352,9 +352,34 @@ class MainWindow(QMainWindow):
             initial_url=initial_url,
         )
         if dl is not None:
-            self.container.download_repo.save(dl)
-            self._refresh_downloads()
-            self.container.download_manager.start_download(dl.id)
+            self._register_and_enqueue(dl)
+
+    def _register_and_enqueue(self, dl: Download, interactive: bool = True) -> None:
+        """Persist a new download and hand it to the queue scheduler instead of
+        starting it directly, so the global concurrency limit is respected.
+
+        When `interactive` is False (the no-confirmation-dialog browser path, which
+        must stay non-blocking), a colliding destination is allowed through rather
+        than popping a dialog with no one necessarily there to answer it.
+        """
+        if interactive:
+            duplicate = self._actions_ctrl.find_active_duplicate(
+                self.container.download_repo, dl.destination_directory, dl.filename
+            )
+            if duplicate is not None:
+                reply = QMessageBox.question(
+                    self,
+                    "Duplicate Download",
+                    f"'{dl.filename}' is already queued or downloading to this folder.\n\n"
+                    "Add another copy anyway?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
+
+        self.container.download_repo.save(dl)
+        self.container.queue_manager.enqueue(dl.id, self.container.default_queue_id)
+        self._refresh_downloads()
 
     def _on_browser_download_requested(
         self,
@@ -434,9 +459,7 @@ class MainWindow(QMainWindow):
                     is_live=bool(returned_metadata.get("is_live")),
                     codecs=codecs_val if isinstance(codecs_val, str) else None,
                 )
-                self.container.download_repo.save(dl)
-                self._refresh_downloads()
-                self.container.download_manager.start_download(dl.id)
+                self._register_and_enqueue(dl)
                 # S28A: Emit confirmed signal for synchronous API wait
                 self.container.signal_emitter.browser_download_confirmed.emit(
                     "accepted", str(dl.id), final_url, final_name, str(dest_dir), conns
@@ -485,9 +508,7 @@ class MainWindow(QMainWindow):
                 is_live=bool(metadata.get("is_live")),
                 codecs=codecs_val if isinstance(codecs_val, str) else None,
             )
-            self.container.download_repo.save(dl)
-            self._refresh_downloads()
-            self.container.download_manager.start_download(dl.id)
+            self._register_and_enqueue(dl, interactive=False)
 
     def _on_clipboard_url_detected(self, detected_url: str) -> None:
         """Invoked when user copies an HTTP/HTTPS URL with active clipboard monitor."""
@@ -509,7 +530,7 @@ class MainWindow(QMainWindow):
     def _on_resume_selected(self) -> None:
         dl = self._get_selected_download()
         if dl is not None:
-            self.container.download_manager.start_download(dl.id)
+            self.container.download_manager.resume_download(dl.id)
 
     def _on_pause_selected(self) -> None:
         dl = self._get_selected_download()

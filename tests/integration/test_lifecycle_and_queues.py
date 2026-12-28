@@ -163,3 +163,51 @@ def test_queue_enforces_per_queue_limit_and_skips_paused(tmp_path) -> None:
     dm.start_download.reset_mock()
     assert qm.tick() == 0
     dm.start_download.assert_not_called()
+
+
+def test_queue_manager_enqueue_adds_to_queue_and_ticks_immediately() -> None:
+    from unittest.mock import MagicMock
+
+    from app.domain.downloads.entities.download import Download
+    from app.domain.downloads.enums.download_status import DownloadStatus
+    from app.domain.downloads.value_objects.ids import create_download_id, create_queue_id
+    from app.domain.downloads.value_objects.url import DownloadUrl
+    from app.engine.manager.queue_manager import DownloadQueue, QueueManager, QueueStatus
+
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/f.bin"),
+        destination_directory=Path("."),
+        filename="f.bin",
+        status=DownloadStatus.PENDING,
+    )
+    repo = MagicMock()
+    repo.get_by_id.return_value = dl
+
+    dm = MagicMock()
+    dm.get_active_count.return_value = 0
+    dm.is_active.return_value = False
+    dm.start_download.return_value = True
+
+    qm = QueueManager(download_manager=dm, download_repo=repo, max_global_concurrent=5)
+    q = DownloadQueue(id=create_queue_id(), name="Default", status=QueueStatus.RUNNING)
+    qm.register_queue(q)
+
+    assert qm.enqueue(dl.id, q.id) is True
+    assert dl.id in q.download_ids
+    # enqueue() ticks immediately rather than waiting for the scheduler interval
+    dm.start_download.assert_called_once_with(dl.id)
+
+
+def test_queue_manager_enqueue_rejects_unknown_queue() -> None:
+    from unittest.mock import MagicMock
+
+    from app.domain.downloads.value_objects.ids import create_download_id, create_queue_id
+    from app.engine.manager.queue_manager import QueueManager
+
+    dm = MagicMock()
+    repo = MagicMock()
+    qm = QueueManager(download_manager=dm, download_repo=repo)
+
+    assert qm.enqueue(create_download_id(), create_queue_id()) is False
+    dm.start_download.assert_not_called()

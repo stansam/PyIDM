@@ -7,7 +7,8 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QInputDialog, QLineEdit, QMessageBox, QWidget
 
 from app.domain.downloads.entities.download import Download
-from app.domain.downloads.interfaces.repositories import SegmentRepository
+from app.domain.downloads.enums.download_status import DownloadStatus
+from app.domain.downloads.interfaces.repositories import DownloadRepository, SegmentRepository
 from app.domain.downloads.value_objects.ids import create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.infrastructure.configuration.app_settings import AppSettings
@@ -56,6 +57,26 @@ class DownloadActionsController:
             return None
         new_url = new_url.strip()
         return new_url or None
+
+    @staticmethod
+    def find_active_duplicate(
+        repo: DownloadRepository, destination_directory: Path, filename: str
+    ) -> Download | None:
+        """Find an existing non-terminal download that targets the same final path.
+
+        Two concurrent orchestrators writing to the same destination file would
+        corrupt each other's output, so callers should confirm with the user
+        before adding a second download that collides with an active/pending one.
+        """
+        target = destination_directory / filename
+        for existing in repo.get_all():
+            if existing.final_path == target and existing.status not in (
+                DownloadStatus.COMPLETED,
+                DownloadStatus.CANCELLED,
+                DownloadStatus.FAILED,
+            ):
+                return existing
+        return None
 
     @staticmethod
     def prompt_confirm_delete(parent: QWidget, filename: str) -> bool:

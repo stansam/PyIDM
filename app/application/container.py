@@ -7,8 +7,9 @@ from app.domain.downloads.interfaces.repositories import (
     DownloadRepository,
     SegmentRepository,
 )
+from app.domain.downloads.value_objects.ids import create_queue_id
 from app.engine.manager.download_manager import DownloadManager
-from app.engine.manager.queue_manager import QueueManager
+from app.engine.manager.queue_manager import DownloadQueue, QueueManager
 from app.infrastructure.configuration.app_settings import AppSettings
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
@@ -58,4 +59,14 @@ class Container:
             download_repo=self.download_repo,
             max_global_concurrent=self.settings.max_concurrent_downloads,
         )
+        self.default_queue_id = create_queue_id()
+        self.queue_manager.register_queue(
+            DownloadQueue(
+                id=self.default_queue_id,
+                name="Default",
+                max_concurrent=self.settings.max_concurrent_downloads,
+            )
+        )
+        self.queue_manager.start_queue(self.default_queue_id)
+        self.queue_manager.start_scheduler()
         self.signal_emitter.download_completed.connect(lambda _id: self.queue_manager.tick())

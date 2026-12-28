@@ -65,6 +65,20 @@ class QueueManager:
         with self._lock:
             return self._queues.get(queue_id)
 
+    def enqueue(self, download_id: DownloadId, queue_id: QueueId) -> bool:
+        """Add a download to a registered queue so the scheduler can dispatch it.
+
+        Triggers an immediate tick so a free slot is used right away rather than
+        waiting for the next scheduler interval.
+        """
+        with self._lock:
+            q = self._queues.get(queue_id)
+            if q is None:
+                return False
+            q.add_download(download_id)
+        self.tick()
+        return True
+
     def start_queue(self, queue_id: QueueId) -> None:
         with self._lock:
             q = self._queues.get(queue_id)
