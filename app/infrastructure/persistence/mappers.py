@@ -25,7 +25,6 @@ from app.domain.downloads.value_objects.url import DownloadUrl
 from app.infrastructure.persistence.models import DownloadModel, DownloadSegmentModel
 from app.shared.types import Priority
 
-
 logger = logging.getLogger(__name__)
 
 

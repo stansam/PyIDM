@@ -1,13 +1,14 @@
 """Integration tests for Container.save_settings/apply_settings (BRIDGE-01, UI-04)."""
 
 from pathlib import Path
+from typing import Any
 
 from app.application.container import Container
 from app.infrastructure.configuration.app_settings import AppSettings
 from app.infrastructure.configuration.settings_store import SettingsStore
 
 
-def _make_container(tmp_path: Path, **settings_overrides: object) -> Container:
+def _make_container(tmp_path: Path, **settings_overrides: Any) -> Container:
     settings = AppSettings(
         download_dir=tmp_path / "downloads",
         temp_dir=tmp_path / "temp",

@@ -17,7 +17,6 @@ from app.domain.downloads.value_objects.ids import DownloadId
 from app.infrastructure.filesystem.file_lock import acquire_lock, release_lock
 from app.shared.constants import DEFAULT_MANIFEST_NAME
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -266,7 +265,7 @@ class JsonManifestStorage:
         """Enforce quota by deleting oldest temp dirs for completed/failed downloads."""
         if not self._temp_base_dir.exists():
             return
-        
+
         # Get all temp directories with their manifests
         temp_dirs = []
         for temp_dir in self._temp_base_dir.iterdir():
@@ -282,10 +281,10 @@ class JsonManifestStorage:
                     temp_dirs.append((created_at, temp_dir, manifest))
             except Exception:
                 continue
-        
+
         # Sort by creation time (oldest first)
         temp_dirs.sort(key=lambda x: x[0])
-        
+
         # Delete oldest dirs until under quota
         for _, temp_dir, manifest in temp_dirs:
             if self._check_quota():
@@ -315,7 +314,7 @@ class JsonManifestStorage:
         # Validate manifest before saving
         data = cast("dict[str, object]", asdict(manifest))
         _validate_manifest(data, self._temp_base_dir)
-        
+
         lock_file = None
         try:
             lock_file = self._acquire_lock(path, exclusive=True)
@@ -358,20 +357,20 @@ class JsonManifestStorage:
         path = self.get_manifest_path(download_id)
         if not path.exists():
             return
-        
+
         lock_file = None
         try:
             lock_file = self._acquire_lock(path, exclusive=True)
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            
+
             # Update the segment
             for seg in data.get("segments", []):
                 if seg.get("segment_index") == segment_index:
                     seg["downloaded_bytes"] = downloaded_bytes
                     seg["status"] = status
                     break
-            
+
             # Write back atomically
             tmp_path = path.with_suffix(".tmp")
             with open(tmp_path, "w", encoding="utf-8") as f:

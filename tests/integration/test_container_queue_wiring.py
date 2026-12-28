@@ -7,14 +7,17 @@ from pathlib import Path
 from app.application.container import Container
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
-from app.domain.downloads.value_objects.ids import create_download_id
+from app.domain.downloads.interfaces.repositories import DownloadRepository
+from app.domain.downloads.value_objects.ids import DownloadId, create_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.engine.manager.queue_manager import QueueStatus
 from app.infrastructure.configuration.app_settings import AppSettings
 from tests.fixtures.mock_http_server import MockHttpHandler, MockHttpServer
 
 
-def _wait_for_terminal_status(repo, dl_id, timeout: float = 10.0) -> Download:
+def _wait_for_terminal_status(
+    repo: DownloadRepository, dl_id: DownloadId, timeout: float = 10.0
+) -> Download:
     deadline = time.monotonic() + timeout
     dl = repo.get_by_id(dl_id)
     while (

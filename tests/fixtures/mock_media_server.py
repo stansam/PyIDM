@@ -11,6 +11,8 @@ from __future__ import annotations
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from typing_extensions import override
+
 
 class MockMediaServer:
     """Serves `routes: dict[str, bytes]` (path -> body) from a background thread.
@@ -59,6 +61,7 @@ class MockMediaServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            @override
             def log_message(self, format: str, *args: object) -> None:
                 pass
 

@@ -240,14 +240,14 @@ def test_download_segment_lifecycle() -> None:
         byte_range=ByteRange(start=0, end=999),
     )
     assert seg.remaining_bytes == 1000
-    assert seg.is_complete == False
+    assert not seg.is_complete
 
     seg.record_progress(500)
     assert seg.downloaded_bytes == 500
     assert seg.current_offset == 500
-    assert seg.is_complete == False
+    assert not seg.is_complete
 
     seg.record_progress(500)
     assert seg.downloaded_bytes == 1000
-    assert seg.is_complete == True
+    assert seg.is_complete
     assert seg.status == SegmentStatus.COMPLETED

@@ -27,7 +27,14 @@ from app.infrastructure.persistence.repositories import (
 from tests.fixtures.mock_http_server import MockHttpHandler, MockHttpServer
 
 
-def _seed_partial_download(tmp_path: Path, dl_repo, seg_repo, manifest_storage, server_url, etag):
+def _seed_partial_download(
+    tmp_path: Path,
+    dl_repo: SqlDownloadRepository,
+    seg_repo: SqlSegmentRepository,
+    manifest_storage: JsonManifestStorage,
+    server_url: str,
+    etag: str,
+) -> Download:
     """Create a Download + single segment with some bytes already on disk, as if paused."""
     payload_len = len(MockHttpHandler.payload)
     dl_id = create_download_id()

@@ -15,7 +15,7 @@ import sys
 import threading
 import types
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -33,8 +33,8 @@ class _FakeYoutubeDL:
     letting a test control what happens when `download()` is called.
     """
 
-    seen_temp_dirs: list[Path] = []
-    seen_formats: list[str] = []
+    seen_temp_dirs: ClassVar[list[Path]] = []
+    seen_formats: ClassVar[list[str]] = []
 
     def __init__(self, opts: dict[str, Any]) -> None:
         self.opts = opts

@@ -92,7 +92,7 @@ class Download:
 
     def recover_to_paused(self) -> None:
         """Safely transition to PAUSED during recovery, handling all valid source states.
-        
+
         This method handles recovery-specific state transitions that may not be valid
         in normal operation but are needed to safely recover from a crash.
         """
@@ -112,13 +112,13 @@ class Download:
             DownloadStatus.VERIFYING: [DownloadStatus.ASSEMBLING, DownloadStatus.PAUSED],
             DownloadStatus.ASSEMBLING: [DownloadStatus.PAUSED],  # Assembly was interrupted, go to PAUSED
         }
-        
+
         path = recovery_paths.get(self.status, [])
         if not path:
             # For COMPLETED, FAILED, CANCELLED - already in terminal state
             # Don't change status
             return
-        
+
         # Follow the valid path
         for next_status in path:
             self.transition_to(next_status)

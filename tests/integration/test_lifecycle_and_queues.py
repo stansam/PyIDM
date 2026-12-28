@@ -124,7 +124,7 @@ def test_queue_manager_progression(tmp_path: Path) -> None:
     http_client.close()
 
 
-def test_queue_enforces_per_queue_limit_and_skips_paused(tmp_path) -> None:
+def test_queue_enforces_per_queue_limit_and_skips_paused(tmp_path: Path) -> None:
     from unittest.mock import MagicMock
 
     from app.domain.downloads.entities.download import Download
@@ -139,7 +139,9 @@ def test_queue_enforces_per_queue_limit_and_skips_paused(tmp_path) -> None:
 
     store = {dl1.id: dl1, dl2.id: dl2, dl3.id: dl3}
     repo = MagicMock()
-    repo.get_by_id.side_effect = lambda did: store.get(did)
+    repo.get_by_id.side_effect = (
+        lambda did: store.get(did)  # pyrefly: ignore[implicit-any-lambda]
+    )
 
     dm = MagicMock()
     dm.get_active_count.return_value = 0

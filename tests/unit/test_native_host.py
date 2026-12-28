@@ -167,7 +167,11 @@ def test_native_host_enqueue_media_standalone_and_null_container(
     # place; see test_native_host_standalone_rejects_when_dialog_required below
     # for the (now default) case where it does.
     container.settings.show_browser_download_dialog = False
-    monkeypatch.setattr(container.download_manager, "start_download", lambda _id: True)
+    monkeypatch.setattr(
+        container.download_manager,
+        "start_download",
+        lambda _id: True,  # pyrefly: ignore[implicit-any-lambda]
+    )
 
     host = NativeMessagingHost(container, in_stream=io.BytesIO(), out_stream=io.BytesIO())
 
@@ -202,7 +206,11 @@ def test_native_host_standalone_rejects_when_dialog_required(
     auto-accepting as if the dialog had been shown and approved."""
     container = _make_container(tmp_path)
     assert container.settings.show_browser_download_dialog is True
-    monkeypatch.setattr(container.download_manager, "start_download", lambda _id: True)
+    monkeypatch.setattr(
+        container.download_manager,
+        "start_download",
+        lambda _id: True,  # pyrefly: ignore[implicit-any-lambda]
+    )
 
     host = NativeMessagingHost(container, in_stream=io.BytesIO(), out_stream=io.BytesIO())
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from typing_extensions import override
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
@@ -24,6 +25,7 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
     COLOR_FAILED = QColor("#ef4444")  # Red-500
     COLOR_DEFAULT = QColor("#64748b")  # Slate-500
 
+    @override
     def paint(
         self,
         painter: QPainter,
@@ -74,18 +76,23 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # Draw selection background if selected
-        if opt.state & QStyle.StateFlag.State_Selected:  # type: ignore[operator]
-            painter.fillRect(opt.rect, opt.palette.highlight())  # type: ignore[attr-defined]
+        # Draw selection background if selected.
+        # PySide6's .pyi stubs declare QStyleOption's attributes with the
+        # legacy `x = ...  # type: T` comment form rather than `x: T = ...`;
+        # mypy understands that form (hence no mypy ignore is needed here),
+        # but pyrefly does not, so it infers these attributes as the literal
+        # `...` (EllipsisType) and needs its own, separate suppression.
+        if opt.state & QStyle.StateFlag.State_Selected:  # pyrefly: ignore[unsupported-operation]
+            painter.fillRect(opt.rect, opt.palette.highlight())  # pyrefly: ignore[no-matching-overload, missing-attribute]
 
         # Inner bar bounds with margins
         margin_x = 8
         margin_y = 6
         bar_rect = QRect(
-            opt.rect.x() + margin_x,  # type: ignore[attr-defined]
-            opt.rect.y() + margin_y,  # type: ignore[attr-defined]
-            max(0, opt.rect.width() - (margin_x * 2)),  # type: ignore[attr-defined]
-            max(0, opt.rect.height() - (margin_y * 2)),  # type: ignore[attr-defined]
+            opt.rect.x() + margin_x,  # pyrefly: ignore[missing-attribute]
+            opt.rect.y() + margin_y,  # pyrefly: ignore[missing-attribute]
+            max(0, opt.rect.width() - (margin_x * 2)),  # pyrefly: ignore[missing-attribute]
+            max(0, opt.rect.height() - (margin_y * 2)),  # pyrefly: ignore[missing-attribute]
         )
 
         radius = 4
@@ -144,6 +151,7 @@ class SegmentedProgressBarDelegate(QStyledItemDelegate):
                 painter.drawRect(QRect(int(x), bar_rect.y(), fill_width, bar_rect.height()))
             x += slot_width + gap
 
+    @override
     def sizeHint(
         self,
         option: QStyleOptionViewItem,

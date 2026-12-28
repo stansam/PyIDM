@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.application.download_registration_service import DownloadRegistrationService
+from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.category import DownloadCategory
 from app.domain.downloads.enums.download_status import DownloadStatus
 from app.domain.downloads.value_objects.headers import HttpHeaders
@@ -28,7 +29,8 @@ def _service(repo: MagicMock, queue_manager: MagicMock | None = None) -> Downloa
 
 def test_register_resolves_filename_and_dedupes_against_existing_downloads(tmp_path: Path) -> None:
     repo = MagicMock()
-    repo.get_all.return_value = []
+    no_existing_downloads: list[Download] = []
+    repo.get_all.return_value = no_existing_downloads
     service = _service(repo)
 
     download = service.register(
@@ -44,7 +46,8 @@ def test_register_resolves_filename_and_dedupes_against_existing_downloads(tmp_p
 
 def test_register_with_resolve_filename_false_uses_suggested_name_verbatim(tmp_path: Path) -> None:
     repo = MagicMock()
-    repo.get_all.return_value = []
+    no_existing_downloads: list[Download] = []
+    repo.get_all.return_value = no_existing_downloads
     service = _service(repo)
 
     download = service.register(
@@ -60,7 +63,8 @@ def test_register_with_resolve_filename_false_uses_suggested_name_verbatim(tmp_p
 
 def test_register_carries_full_rich_metadata_onto_the_download(tmp_path: Path) -> None:
     repo = MagicMock()
-    repo.get_all.return_value = []
+    no_existing_downloads: list[Download] = []
+    repo.get_all.return_value = no_existing_downloads
     service = _service(repo)
 
     download = service.register(
@@ -89,7 +93,8 @@ def test_register_carries_full_rich_metadata_onto_the_download(tmp_path: Path) -
 
 def test_register_enqueues_through_the_queue_manager_not_directly(tmp_path: Path) -> None:
     repo = MagicMock()
-    repo.get_all.return_value = []
+    no_existing_downloads: list[Download] = []
+    repo.get_all.return_value = no_existing_downloads
     queue_manager = MagicMock()
     default_queue_id = create_queue_id()
     service = DownloadRegistrationService(

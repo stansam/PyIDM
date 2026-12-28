@@ -23,10 +23,10 @@ from app.engine.assembly.file_assembler import FileAssembler
 from app.engine.backends.base import BackendResult
 from app.engine.backends.factory import DownloadBackendFactory
 from app.engine.monitoring.progress_aggregator import ProgressAggregator
-from app.engine.validation.download_validator import DownloadValidator
 from app.engine.monitoring.token_bucket import TokenBucket
 from app.engine.recovery import media_backend_registry
 from app.engine.retry.retry_coordinator import ErrorClassifier, RetryCoordinator
+from app.engine.validation.download_validator import DownloadValidator
 from app.engine.workers.segment_worker import SegmentWorker
 from app.engine.workers.worker_pool import WorkerPool
 from app.infrastructure.filesystem.manifest_storage import (
@@ -55,7 +55,7 @@ class ProgressPersister:
         self.interval_chunks = interval_chunks
         self.chunks_since_save = 0
 
-    def record_chunk(self, segment_id, bytes_written: int) -> None:
+    def record_chunk(self, segment_id: SegmentId, bytes_written: int) -> None:
         """Record a chunk write and persist if interval reached."""
         self.chunks_since_save += 1
         if self.chunks_since_save >= self.interval_chunks:

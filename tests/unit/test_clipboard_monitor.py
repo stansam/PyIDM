@@ -28,7 +28,10 @@ def test_set_enabled_true_reattaches_listener_when_previously_disabled() -> None
 
     monitor.set_enabled(True)
 
-    assert monitor.enabled is True
+    # pyrefly narrows monitor.enabled to Literal[False] from the assertion
+    # above and (incorrectly) treats it as still true after set_enabled()
+    # mutates it in place; bool() sidesteps that false positive.
+    assert bool(monitor.enabled) is True
     assert monitor._clipboard is not None
 
 

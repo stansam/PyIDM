@@ -409,10 +409,11 @@ class NativeMessagingHost:
         request_id: object,
         fallback_filename: str,
     ) -> dict[str, object]:
+        parsed_body: dict[str, object] = {}
         try:
             parsed_body = resp.json()
         except Exception:
-            parsed_body = {}
+            pass
         resp_json: dict[str, object] = parsed_body if isinstance(parsed_body, dict) else {}
 
         if resp.status_code == 200:

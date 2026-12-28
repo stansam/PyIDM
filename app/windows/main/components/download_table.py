@@ -36,7 +36,9 @@ class DownloadTableView(QTableView):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
         # Connect signals
-        self.doubleClicked.connect(lambda _: on_double_clicked())
+        self.doubleClicked.connect(
+            lambda _: on_double_clicked()  # pyrefly: ignore[implicit-any-lambda]
+        )
         self.customContextMenuRequested.connect(on_context_menu_requested)
 
         # Header stretch configuration

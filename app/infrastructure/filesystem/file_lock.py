@@ -29,10 +29,14 @@ def acquire_lock(path: Path, exclusive: bool = False) -> IO[str]:
         else:
             import fcntl
 
+            # mypy type-checks against the Windows stdlib stubs on this
+            # platform, where `fcntl`'s members are conditioned on
+            # `sys.platform != "win32"` and so appear undefined here, even
+            # though this branch only ever runs on POSIX at runtime.
             if exclusive:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)  # type: ignore[attr-defined]
             else:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH)
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH)  # type: ignore[attr-defined]
     except Exception:
         lock_file.close()
         raise
@@ -50,6 +54,6 @@ def release_lock(lock_file: IO[str]) -> None:
         else:
             import fcntl
 
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
     finally:
         lock_file.close()

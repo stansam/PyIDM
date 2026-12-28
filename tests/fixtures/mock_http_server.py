@@ -6,6 +6,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
 
+from typing_extensions import override
+
 
 class MockHttpHandler(BaseHTTPRequestHandler):
     """Custom request handler supporting byte-ranges, delays, and error simulation."""
@@ -78,6 +80,7 @@ class MockHttpHandler(BaseHTTPRequestHandler):
             self.send_response(400)
             self.end_headers()
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         # Suppress standard logging in test suite
         pass

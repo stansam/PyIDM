@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from app.domain.downloads.entities.segment import DownloadSegment
-from app.shared.constants import ASSEMBLING_SUFFIX, DEFAULT_CHUNK_SIZE_BYTES
+from app.shared.constants import DEFAULT_CHUNK_SIZE_BYTES
 
 
 class FileAssembler:
@@ -27,7 +27,7 @@ class FileAssembler:
         checksum_algo: str = "sha256",
     ) -> Path:
         """Stream chunks from sorted segment files into a temp file, then atomically rename.
-        
+
         Args:
             segments: List of segments to assemble
             final_destination: Final destination path
@@ -36,7 +36,7 @@ class FileAssembler:
             checksum_algo: Checksum algorithm to use (sha256, md5)
         """
         final_destination.parent.mkdir(parents=True, exist_ok=True)
-        
+
         # Create temp file in system temp dir for cross-filesystem support
         with tempfile.NamedTemporaryFile(
             dir=tempfile.gettempdir(),
@@ -69,7 +69,7 @@ class FileAssembler:
                             if not chunk:
                                 break
                             outfile.write(chunk)
-                
+
                 # Force data to disk
                 outfile.flush()
                 os.fsync(outfile.fileno())

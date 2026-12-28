@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
+from typing_extensions import override
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.category import DownloadCategory
@@ -44,16 +45,19 @@ class DownloadTableModel(QAbstractTableModel):
         self._segment_progress: dict[str, dict[str, float]] = {}
         self._icons = icons or get_icon_manager()
 
+    @override
     def rowCount(  # noqa: N802
         self, parent: QModelIndex | QPersistentModelIndex | None = None
     ) -> int:
         return len(self._downloads)
 
+    @override
     def columnCount(  # noqa: N802
         self, parent: QModelIndex | QPersistentModelIndex | None = None
     ) -> int:
         return len(self.COLUMNS)
 
+    @override
     def headerData(  # noqa: N802
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> object:
@@ -61,6 +65,7 @@ class DownloadTableModel(QAbstractTableModel):
             return self.COLUMNS[section]
         return None
 
+    @override
     def data(  # noqa: N802
         self,
         index: QModelIndex | QPersistentModelIndex,

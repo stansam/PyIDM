@@ -21,13 +21,15 @@ from app.infrastructure.filesystem.manifest_storage import (
 class TestJsonManifestStorage:
     """Tests for JsonManifestStorage class."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
+
         """Set up test fixtures."""
         self.temp_dir = Path(tempfile.mkdtemp())
         self.storage = JsonManifestStorage(self.temp_dir)
         self.download_id = create_download_id()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
+
         """Clean up temp directory."""
         import shutil
         shutil.rmtree(self.temp_dir, ignore_errors=True)
@@ -55,7 +57,7 @@ class TestJsonManifestStorage:
                     temp_file_path=str(self.temp_dir / str(self.download_id) / "segment_001.part"),
                 ),
             ]
-        
+
         return DownloadManifest(
             download_id=str(self.download_id),
             total_size=2000,
@@ -66,11 +68,12 @@ class TestJsonManifestStorage:
             segments=segments,
         )
 
-    def test_manifest_creation(self):
+    def test_manifest_creation(self) -> None:
+
         """Test all fields serialized correctly."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Load and verify
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
@@ -84,26 +87,28 @@ class TestJsonManifestStorage:
         assert loaded.segments[0].segment_index == 0
         assert loaded.segments[1].segment_index == 1
 
-    def test_manifest_updates(self):
+    def test_manifest_updates(self) -> None:
+
         """Test concurrent saves, atomic replacement."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Update segment progress
         manifest.segments[0].downloaded_bytes = 500
         manifest.segments[0].status = SegmentStatus.DOWNLOADING.value
         self.storage.save(manifest)
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
         assert loaded.segments[0].downloaded_bytes == 500
         assert loaded.segments[0].status == SegmentStatus.DOWNLOADING.value
 
-    def test_manifest_loading(self):
+    def test_manifest_loading(self) -> None:
+
         """Test valid manifest loads, all fields mapped."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
         assert isinstance(loaded, DownloadManifest)
@@ -111,65 +116,71 @@ class TestJsonManifestStorage:
         assert loaded.total_size == 2000
         assert len(loaded.segments) == 2
 
-    def test_manifest_invalid_json(self):
+    def test_manifest_invalid_json(self) -> None:
+
         """Test malformed JSON returns None."""
         # Write invalid JSON
         manifest_path = self.storage.get_manifest_path(self.download_id)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text("{ invalid json }")
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is None
 
-    def test_manifest_missing_fields(self):
+    def test_manifest_missing_fields(self) -> None:
+
         """Test partial manifest returns None."""
         # Write JSON with missing required fields
         manifest_path = self.storage.get_manifest_path(self.download_id)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(json.dumps({"download_id": str(self.download_id)}))
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is None
 
-    def test_manifest_schema_version(self):
+    def test_manifest_schema_version(self) -> None:
+
         """Test version field handling (if present)."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Load and check it works
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
 
-    def test_manifest_interrupted_writes(self):
+    def test_manifest_interrupted_writes(self) -> None:
+
         """Test crash during save, .tmp cleanup."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Simulate interrupted write by creating a .tmp file
         manifest_path = self.storage.get_manifest_path(self.download_id)
         tmp_path = manifest_path.with_suffix(".tmp")
         tmp_path.write_text("partial write")
-        
+
         # Next save should overwrite
         manifest.segments[0].downloaded_bytes = 999
         self.storage.save(manifest)
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
         assert loaded.segments[0].downloaded_bytes == 999
         assert not tmp_path.exists()
 
-    def test_manifest_concurrent_updates(self):
+    def test_manifest_concurrent_updates(self) -> None:
+
         """Test thread safety (basic test)."""
         import threading
         import time
-        
+
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         errors = []
-        
-        def update_segment(index: int, bytes_val: int):
+
+        def update_segment(index: int, bytes_val: int) -> None:
+
             try:
                 for _ in range(10):
                     loaded = self.storage.load(self.download_id)
@@ -182,35 +193,36 @@ class TestJsonManifestStorage:
                 # This is expected behavior - just log it
                 if "Permission denied" not in str(e):
                     errors.append(e)
-        
+
         threads = [
             threading.Thread(target=update_segment, args=(0, 100)),
             threading.Thread(target=update_segment, args=(1, 200)),
         ]
-        
+
         for t in threads:
             t.start()
         for t in threads:
             t.join()
-        
+
         # Filter out expected Windows PermissionErrors
         real_errors = [e for e in errors if "Permission denied" not in str(e)]
         assert len(real_errors) == 0
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
 
-    def test_manifest_cleanup(self):
+    def test_manifest_cleanup(self) -> None:
+
         """Test delete() removes manifest and temp dir."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Verify exists
         assert self.storage.load(self.download_id) is not None
-        
+
         # Delete
         self.storage.delete(self.download_id)
-        
+
         # Verify gone
         assert self.storage.load(self.download_id) is None
         manifest_path = self.storage.get_manifest_path(self.download_id)
@@ -218,7 +230,8 @@ class TestJsonManifestStorage:
         lock_path = manifest_path.with_suffix(".lock")
         assert not lock_path.exists()
 
-    def test_manifest_path_traversal(self):
+    def test_manifest_path_traversal(self) -> None:
+
         """Test temp_file_path with ../ rejected."""
         segments = [
             SegmentRecord(
@@ -231,7 +244,7 @@ class TestJsonManifestStorage:
                 temp_file_path="../../../etc/passwd",
             ),
         ]
-        
+
         manifest = DownloadManifest(
             download_id=str(self.download_id),
             total_size=1000,
@@ -241,12 +254,13 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=segments,
         )
-        
+
         # Should fail validation
         with pytest.raises(ValueError, match="Path traversal attempt"):
             self.storage.save(manifest)
 
-    def test_manifest_negative_bytes(self):
+    def test_manifest_negative_bytes(self) -> None:
+
         """Test negative downloaded_bytes rejected."""
         segments = [
             SegmentRecord(
@@ -259,7 +273,7 @@ class TestJsonManifestStorage:
                 temp_file_path=None,
             ),
         ]
-        
+
         manifest = DownloadManifest(
             download_id=str(self.download_id),
             total_size=1000,
@@ -269,11 +283,12 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=segments,
         )
-        
+
         with pytest.raises(ValueError, match="non-negative integer"):
             self.storage.save(manifest)
 
-    def test_manifest_invalid_status(self):
+    def test_manifest_invalid_status(self) -> None:
+
         """Test invalid status string rejected."""
         segments = [
             SegmentRecord(
@@ -286,7 +301,7 @@ class TestJsonManifestStorage:
                 temp_file_path=None,
             ),
         ]
-        
+
         manifest = DownloadManifest(
             download_id=str(self.download_id),
             total_size=1000,
@@ -296,11 +311,12 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=segments,
         )
-        
+
         with pytest.raises(ValueError, match="Invalid segment status"):
             self.storage.save(manifest)
 
-    def test_manifest_duplicate_segment_index(self):
+    def test_manifest_duplicate_segment_index(self) -> None:
+
         """Test duplicate segment_index rejected."""
         seg_id = str(create_segment_id())
         segments = [
@@ -323,7 +339,7 @@ class TestJsonManifestStorage:
                 temp_file_path=None,
             ),
         ]
-        
+
         manifest = DownloadManifest(
             download_id=str(self.download_id),
             total_size=2000,
@@ -333,11 +349,12 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=segments,
         )
-        
+
         with pytest.raises(ValueError, match="Duplicate segment_index"):
             self.storage.save(manifest)
 
-    def test_manifest_invalid_uuid(self):
+    def test_manifest_invalid_uuid(self) -> None:
+
         """Test invalid UUID rejected."""
         segments = [
             SegmentRecord(
@@ -350,7 +367,7 @@ class TestJsonManifestStorage:
                 temp_file_path=None,
             ),
         ]
-        
+
         manifest = DownloadManifest(
             download_id=str(self.download_id),
             total_size=1000,
@@ -360,11 +377,12 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=segments,
         )
-        
+
         with pytest.raises(ValueError, match="Invalid UUID format"):
             self.storage.save(manifest)
 
-    def test_manifest_invalid_strategy(self):
+    def test_manifest_invalid_strategy(self) -> None:
+
         """Test invalid download strategy rejected."""
         manifest = DownloadManifest(
             download_id=str(self.download_id),
@@ -375,11 +393,12 @@ class TestJsonManifestStorage:
             created_at="2024-01-01T00:00:00Z",
             segments=[],
         )
-        
+
         with pytest.raises(ValueError, match="Invalid download strategy"):
             self.storage.save(manifest)
 
-    def test_manifest_invalid_datetime(self):
+    def test_manifest_invalid_datetime(self) -> None:
+
         """Test invalid ISO datetime rejected."""
         manifest = DownloadManifest(
             download_id=str(self.download_id),
@@ -390,37 +409,40 @@ class TestJsonManifestStorage:
             created_at="not-a-datetime",
             segments=[],
         )
-        
+
         with pytest.raises(ValueError, match="Invalid ISO datetime format"):
             self.storage.save(manifest)
 
-    def test_update_segment_progress(self):
+    def test_update_segment_progress(self) -> None:
+
         """Test update_segment_progress method."""
         manifest = self.create_manifest()
         self.storage.save(manifest)
-        
+
         # Update segment 0 progress
         self.storage.update_segment_progress(
             self.download_id, 0, 500, SegmentStatus.DOWNLOADING.value
         )
-        
+
         loaded = self.storage.load(self.download_id)
         assert loaded is not None
         assert loaded.segments[0].downloaded_bytes == 500
         assert loaded.segments[0].status == SegmentStatus.DOWNLOADING.value
-        
+
         # Segment 1 unchanged
         assert loaded.segments[1].downloaded_bytes == 1000
         assert loaded.segments[1].status == SegmentStatus.COMPLETED.value
 
-    def test_update_segment_progress_nonexistent(self):
+    def test_update_segment_progress_nonexistent(self) -> None:
+
         """Test update_segment_progress on nonexistent manifest."""
         # Should not raise
         self.storage.update_segment_progress(
             self.download_id, 0, 500, SegmentStatus.DOWNLOADING.value
         )
 
-    def test_quota_enforcement(self):
+    def test_quota_enforcement(self) -> None:
+
         """Test quota enforcement."""
         # Create storage with small quota
         storage = JsonManifestStorage(self.temp_dir, max_temp_size_gb=0.000001)  # ~1KB
@@ -448,7 +470,8 @@ class TestJsonManifestStorage:
         # This might trigger quota enforcement
         storage.save(manifest2)
 
-    def test_quota_enforcement_deletes_old_terminal_download_via_plain_save(self):
+    def test_quota_enforcement_deletes_old_terminal_download_via_plain_save(self) -> None:
+
         """STORE-06 regression: max_temp_size_gb had no effect because nothing
         ever called _enforce_quota(); a plain save() must now trigger it itself
         once the temp dir is over quota, deleting old terminal-state downloads."""

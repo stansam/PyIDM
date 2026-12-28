@@ -116,7 +116,7 @@ def test_segmented_progress_delegate_paints_per_segment_data_without_crashing(
     pixmap = QPixmap(200, 40)
     painter = QPainter(pixmap)
     opt = QStyleOptionViewItem()
-    opt.rect = pixmap.rect()  # type: ignore[attr-defined]
+    opt.rect = pixmap.rect()  # pyrefly: ignore[bad-assignment]
     delegate.paint(painter, opt, idx)
     painter.end()
 

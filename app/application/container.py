@@ -74,7 +74,9 @@ class Container:
         )
         self.queue_manager.start_queue(self.default_queue_id)
         self.queue_manager.start_scheduler()
-        self.signal_emitter.download_completed.connect(lambda _id: self.queue_manager.tick())
+        self.signal_emitter.download_completed.connect(
+            lambda _id: self.queue_manager.tick()  # pyrefly: ignore[implicit-any-lambda]
+        )
 
         self.download_registration_service = DownloadRegistrationService(
             download_repo=self.download_repo,

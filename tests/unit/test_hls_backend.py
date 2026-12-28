@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from typing_extensions import override
 
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.value_objects.ids import create_download_id
@@ -28,6 +29,7 @@ class CountingEvent(threading.Event):
         self._checks = 0
         self._trigger_after = trigger_after
 
+    @override
     def is_set(self) -> bool:
         self._checks += 1
         if self._checks > self._trigger_after:

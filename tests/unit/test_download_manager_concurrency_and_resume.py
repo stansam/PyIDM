@@ -3,6 +3,8 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
+
 from app.domain.downloads.entities.download import Download
 from app.domain.downloads.enums.download_status import DownloadStatus
 from app.domain.downloads.value_objects.ids import create_download_id
@@ -75,26 +77,32 @@ def test_resume_download_rejects_already_downloading() -> None:
     repo.save.assert_not_called()
 
 
-def test_resume_download_transitions_paused_to_resuming_then_starts(monkeypatch) -> None:
+def test_resume_download_transitions_paused_to_resuming_then_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     dl = _download(DownloadStatus.PAUSED)
     manager, repo = _make_manager(dl)
-    monkeypatch.setattr(manager, "start_download", MagicMock(return_value=True))
+    start_download_mock = MagicMock(return_value=True)
+    monkeypatch.setattr(manager, "start_download", start_download_mock)
 
     assert manager.resume_download(dl.id) is True
     assert dl.status == DownloadStatus.RESUMING
     repo.save.assert_called_once_with(dl)
-    manager.start_download.assert_called_once_with(dl.id)
+    start_download_mock.assert_called_once_with(dl.id)
 
 
-def test_resume_download_allows_failed_without_transition(monkeypatch) -> None:
+def test_resume_download_allows_failed_without_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     dl = _download(DownloadStatus.FAILED)
     manager, repo = _make_manager(dl)
-    monkeypatch.setattr(manager, "start_download", MagicMock(return_value=True))
+    start_download_mock = MagicMock(return_value=True)
+    monkeypatch.setattr(manager, "start_download", start_download_mock)
 
     assert manager.resume_download(dl.id) is True
     assert dl.status == DownloadStatus.FAILED  # untouched; start_download owns the real transition
     repo.save.assert_not_called()
-    manager.start_download.assert_called_once_with(dl.id)
+    start_download_mock.assert_called_once_with(dl.id)
 
 
 # ARCH-01: start_download() must walk a download into a status from which the

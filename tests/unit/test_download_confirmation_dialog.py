@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtWidgets import QApplication
+from pytestqt.qtbot import QtBot
 
 from app.domain.downloads.enums.category import DownloadCategory
 from app.domain.downloads.value_objects.headers import HttpHeaders
@@ -78,7 +79,9 @@ def test_confirmation_dialog_sanitizes_hls_manifest_extension(tmp_path: Path) ->
 
 
 
-def test_confirmation_dialog_preserves_filename_when_extension_is_empty(qtbot, tmp_path):
+def test_confirmation_dialog_preserves_filename_when_extension_is_empty(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     from app.presentation.dialogs.download_confirmation_dialog import DownloadConfirmationDialog
 
     dialog = DownloadConfirmationDialog(
@@ -103,7 +106,9 @@ class _FakeHttpClient:
         self.calls: list[tuple[str, object]] = []
         self._metadata = metadata
 
-    def inspect(self, url, custom_headers=None):  # noqa: ANN001
+    def inspect(
+        self, url: str, custom_headers: HttpHeaders | None = None
+    ) -> HttpResponseMetadata:
         self.calls.append((url, custom_headers))
         return self._metadata
 
@@ -121,7 +126,9 @@ def test_size_probe_thread_delegates_to_injected_http_client_not_raw_httpx() -> 
 
     resolved: list[tuple[str, int]] = []
     content_types: list[str] = []
-    thread.size_resolved.connect(lambda text, n: resolved.append((text, n)))
+    thread.size_resolved.connect(
+        lambda text, n: resolved.append((text, n))  # pyrefly: ignore[implicit-any-lambda]
+    )
     thread.content_type_resolved.connect(content_types.append)
 
     thread.run()

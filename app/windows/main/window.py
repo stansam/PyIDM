@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -270,11 +271,11 @@ class MainWindow(QMainWindow):
         return self._status_bar_comp
 
     @property
-    def footer_status_label(self) -> QWidget:
+    def footer_status_label(self) -> QLabel:
         return self._status_bar_comp.footer_status_label
 
     @property
-    def speed_indicator_label(self) -> QWidget:
+    def speed_indicator_label(self) -> QLabel:
         return self._status_bar_comp.speed_indicator_label
 
     @property

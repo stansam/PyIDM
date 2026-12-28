@@ -7,14 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.domain.downloads.entities.download import Download
+from app.domain.downloads.entities.segment import DownloadSegment
 from app.domain.downloads.enums.download_status import DownloadStatus
 from app.domain.downloads.interfaces.repositories import (
     DownloadRepository,
     SegmentRepository,
 )
 from app.domain.downloads.value_objects.ids import DownloadId
-from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
-
+from app.infrastructure.filesystem.manifest_storage import DownloadManifest, JsonManifestStorage
 
 logger = logging.getLogger(__name__)
 
@@ -102,14 +102,14 @@ class RecoveryManager:
         return candidates
 
     def _reconcile_with_manifest(
-        self, dl: Download, segments: list, manifest
+        self, dl: Download, segments: list[DownloadSegment], manifest: DownloadManifest
     ) -> None:
         """Cross-reference manifest segments with DB segments and detect discrepancies."""
         manifest_segments = {s.segment_index: s for s in manifest.segments}
         db_segments = {s.segment_index: s for s in segments}
 
         # Check for segments in manifest but not in DB
-        for idx, mseg in manifest_segments.items():
+        for idx in manifest_segments:
             if idx not in db_segments:
                 logger.warning(
                     f"Download {dl.id}: Segment {idx} in manifest but not in DB"
@@ -306,19 +306,20 @@ class RecoveryManager:
             ),
         )
 
-    def _reconstruct_from_manifest(self, manifest) -> RecoveryCandidate | None:
+    def _reconstruct_from_manifest(self, manifest: DownloadManifest) -> RecoveryCandidate | None:
         """Reconstruct a Download entity and its segments from a manifest."""
+        from datetime import datetime
+        from pathlib import Path
+
         from app.domain.downloads.entities.download import Download
         from app.domain.downloads.entities.segment import DownloadSegment
         from app.domain.downloads.enums.download_status import DownloadStatus
         from app.domain.downloads.enums.failure_category import FailureCategory
         from app.domain.downloads.enums.segment_status import SegmentStatus
         from app.domain.downloads.enums.strategy import DownloadStrategy
-        from app.domain.downloads.value_objects.ids import parse_download_id, parse_segment_id
         from app.domain.downloads.value_objects.byte_range import ByteRange
+        from app.domain.downloads.value_objects.ids import parse_download_id, parse_segment_id
         from app.domain.downloads.value_objects.url import DownloadUrl
-        from datetime import UTC, datetime
-        from pathlib import Path
 
         download_id = parse_download_id(manifest.download_id)
 

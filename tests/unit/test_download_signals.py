@@ -13,7 +13,7 @@ def test_report_segment_progress_emits_segment_progress_updated(qtbot) -> None: 
 
     received: list[tuple[str, str, int, int]] = []
     emitter.segment_progress_updated.connect(
-        lambda *args: received.append(args)  # type: ignore[arg-type]
+        lambda *args: received.append(args)  # pyrefly: ignore[implicit-any-lambda]
     )
 
     emitter.report_segment_progress(download_id, segment_id, 500, 1000)
