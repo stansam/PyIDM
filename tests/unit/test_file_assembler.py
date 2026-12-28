@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from app.domain.downloads.entities.segment import DownloadSegment
 from app.domain.downloads.enums.segment_status import SegmentStatus
 from app.domain.downloads.value_objects.byte_range import ByteRange
-from app.domain.downloads.value_objects.ids import create_segment_id, create_download_id
+from app.domain.downloads.value_objects.ids import create_download_id, create_segment_id
 from app.engine.assembly.file_assembler import FileAssembler
 
 
@@ -428,6 +429,53 @@ class TestFileAssembler:
                 assert dest.read_bytes() == data
             finally:
                 dest.unlink(missing_ok=True)
+
+    def test_assemble_crash_during_final_commit_never_leaves_a_truncated_destination_file(self):
+        """STORE-04: shutil.move() alone would copy+unlink across filesystems,
+        which is not atomic -- a crash mid-copy could leave a truncated file
+        sitting at final_destination, indistinguishable from a real
+        completed download. Simulate that crash (os.replace raising, as if
+        the process died between the copy and the rename) and assert
+        final_destination is never created at all, rather than created
+        empty/truncated."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "output.bin"
+            seg1 = self.create_segment(0, 0, 4, b"DATA!")
+
+            with patch("app.engine.assembly.file_assembler.os.replace", side_effect=OSError("boom")):
+                with pytest.raises(OSError, match="boom"):
+                    self.assembler.assemble(
+                        segments=[seg1],
+                        final_destination=dest,
+                        expected_total_size=5,
+                    )
+
+            # The real destination path must never have been created at all --
+            # not missing, not empty, not truncated.
+            assert not dest.exists()
+
+            # The temp file used for the (would-be cross-filesystem) copy is
+            # cleaned up too, not left behind as orphaned cruft.
+            committing_files = list(Path(tmpdir).glob(".*.committing"))
+            assert committing_files == []
+
+    def test_assemble_succeeds_normally_after_the_committing_rename_step_was_added(self):
+        """Regression guard: the extra same-filesystem commit step introduced
+        for STORE-04 must not change the happy-path result or leave any
+        `.committing` temp file behind."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "output.bin"
+            seg1 = self.create_segment(0, 0, 4, b"DATA!")
+
+            result = self.assembler.assemble(
+                segments=[seg1],
+                final_destination=dest,
+                expected_total_size=5,
+            )
+
+            assert result == dest
+            assert dest.read_bytes() == b"DATA!"
+            assert list(Path(tmpdir).glob(".*.committing")) == []
 
 
 if __name__ == "__main__":

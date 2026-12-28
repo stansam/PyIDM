@@ -89,8 +89,22 @@ class FileAssembler:
                         f"Checksum mismatch: expected {expected_checksum}, got {actual_checksum}"
                     )
 
-            # Atomic move (works across filesystems)
-            shutil.move(str(assembling_path), str(final_destination))
+            # STORE-04: shutil.move() alone falls back to copy+unlink when
+            # assembling_path (OS temp dir) and final_destination are on
+            # different filesystems -- that copy is NOT atomic, so a crash
+            # mid-copy would leave a truncated file sitting at the real
+            # destination path, indistinguishable from a genuinely completed
+            # download. Landing the (unavoidable, possibly cross-filesystem)
+            # copy at a temp name first, then only ever touching the real
+            # destination path via a same-filesystem os.replace(), means
+            # final_destination is always either absent or fully correct.
+            committing_path = final_destination.with_name(f".{final_destination.name}.committing")
+            try:
+                shutil.move(str(assembling_path), str(committing_path))
+                os.replace(committing_path, final_destination)
+            except Exception:
+                committing_path.unlink(missing_ok=True)
+                raise
             return final_destination
 
         except Exception:

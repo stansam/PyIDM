@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from typing_extensions import override
 
 from app.domain.downloads.enums.category import DownloadCategory
 from app.domain.downloads.services.category_classifier import CategoryClassifier
@@ -86,6 +87,7 @@ class SizeProbeThread(QThread):
             headers["Referer"] = self.page_url
         return headers
 
+    @override
     def run(self) -> None:
         try:
             # 1. HLS playlist check
@@ -252,6 +254,7 @@ class YouTubeFormatProbeThread(QThread):
         super().__init__()
         self.url = url
 
+    @override
     def run(self) -> None:
         try:
             import yt_dlp  # type: ignore[import-untyped]
@@ -573,6 +576,7 @@ class DownloadConfirmationDialog(QDialog):
             return False
         return True
 
+    @override
     def closeEvent(self, event: object) -> None:  # noqa: N802
         if self._probe_thread is not None and self._probe_thread.isRunning():
             self._probe_thread.requestInterruption()
