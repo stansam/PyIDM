@@ -38,7 +38,7 @@ def test_orchestrator_pause_and_recovery(tmp_path: Path) -> None:
         session_factory = create_session_factory(engine)
 
         dl_repo = SqlDownloadRepository(session_factory)
-        seg_repo = SqlSegmentRepository(session_factory)
+        seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
         manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
         http_client = HttpStreamClient()
 
@@ -87,7 +87,7 @@ def test_queue_manager_progression(tmp_path: Path) -> None:
     session_factory = create_session_factory(engine)
 
     dl_repo = SqlDownloadRepository(session_factory)
-    seg_repo = SqlSegmentRepository(session_factory)
+    seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
     manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
     http_client = HttpStreamClient()
 

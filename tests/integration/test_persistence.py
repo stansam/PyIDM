@@ -30,7 +30,7 @@ def test_sqlite_persistence_crud(tmp_path: Path) -> None:
     session_factory = create_session_factory(engine)
 
     dl_repo = SqlDownloadRepository(session_factory)
-    seg_repo = SqlSegmentRepository(session_factory)
+    seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
 
     # 1. Save Download
     dl_id = create_download_id()

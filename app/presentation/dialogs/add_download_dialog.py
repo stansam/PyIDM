@@ -109,9 +109,11 @@ class AddDownloadDialog(QDialog):
             QMessageBox.warning(self, "Invalid URL", str(e))
             return
 
-        if not self.filename_edit.text().strip():
+        sanitized = FilenameResolver.sanitize(self.filename_edit.text().strip())
+        if not sanitized:
             QMessageBox.warning(self, "Invalid Filename", "File name cannot be empty.")
             return
+        self.filename_edit.setText(sanitized)
 
         self.accept()
 
