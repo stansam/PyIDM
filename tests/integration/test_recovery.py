@@ -15,11 +15,14 @@ from app.domain.downloads.enums.strategy import DownloadStrategy
 from app.domain.downloads.value_objects.byte_range import ByteRange
 from app.domain.downloads.value_objects.ids import create_download_id, create_segment_id, parse_download_id
 from app.domain.downloads.value_objects.url import DownloadUrl
+from app.engine.downloader.orchestrator import DownloadOrchestrator
 from app.engine.recovery.recovery_manager import RecoveryManager, RecoveryCandidate
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
+from app.infrastructure.networking.http_stream_client import HttpStreamClient
 from app.infrastructure.persistence.database import create_sqlite_engine, init_database, create_session_factory
 from app.infrastructure.persistence.repositories import SqlDownloadRepository, SqlSegmentRepository
 from sqlalchemy.orm import scoped_session
+from tests.fixtures.mock_http_server import MockHttpHandler, MockHttpServer
 
 
 class TestRecoveryManager:
@@ -365,9 +368,12 @@ class TestRecoveryManager:
             # QUEUED/INSPECTING should go to PENDING
             if status in (DownloadStatus.QUEUED, DownloadStatus.INSPECTING):
                 assert candidate.download.status == DownloadStatus.PENDING, f"For {status}, expected PENDING but got {candidate.download.status}"
-            # VERIFYING with complete segments goes to COMPLETED (assembly would succeed)
+            # STORE-01: a crash during VERIFYING means assembly never actually ran, so
+            # recovery must not claim COMPLETED without ever having verified the output
+            # file. It goes to PAUSED, same as ASSEMBLING, and a real Resume re-runs
+            # assembly/validation before the download can become COMPLETED for real.
             elif status == DownloadStatus.VERIFYING:
-                assert candidate.download.status == DownloadStatus.COMPLETED, f"For {status}, expected COMPLETED but got {candidate.download.status}"
+                assert candidate.download.status == DownloadStatus.PAUSED, f"For {status}, expected PAUSED but got {candidate.download.status}"
             # ASSEMBLING goes to PAUSED (assembly was interrupted)
             elif status == DownloadStatus.ASSEMBLING:
                 assert candidate.download.status == DownloadStatus.PAUSED, f"For {status}, expected PAUSED but got {candidate.download.status}"
@@ -404,6 +410,86 @@ class TestRecoveryManager:
         candidate = candidates[0]
         # Should recover to PAUSED (assembly was interrupted)
         assert candidate.download.status == DownloadStatus.PAUSED
+
+
+def test_store_01_crash_during_verifying_recovers_safely_and_self_heals_on_resume(
+    tmp_path: Path,
+) -> None:
+    """STORE-01 regression: a crash while VERIFYING must not report COMPLETED
+    without the output file ever actually having been assembled/validated, and
+    a plain Resume afterward must still be able to complete it for real."""
+    server = MockHttpServer()
+    server.start()
+    try:
+        db_path = tmp_path / "test.db"
+        engine = create_sqlite_engine(db_path)
+        init_database(engine)
+        session_factory = create_session_factory(engine)
+
+        dl_repo = SqlDownloadRepository(session_factory)
+        seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+        manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+        payload_len = len(MockHttpHandler.payload)
+        dl_id = create_download_id()
+        download = Download(
+            id=dl_id,
+            url=DownloadUrl.parse(server.url),
+            destination_directory=tmp_path,
+            filename="verifying_crash.bin",
+            connection_count=1,
+            total_size=payload_len,
+            status=DownloadStatus.VERIFYING,
+            strategy=DownloadStrategy.SINGLE_STREAM,
+        )
+        dl_repo.save(download)
+
+        # All bytes are on disk (segments fully downloaded), but the crash happened
+        # before assemble() ever ran, so the final output file does not exist.
+        temp_dir = manifest_storage.get_manifest_path(dl_id).parent
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        part_file = temp_dir / "segment_000.part"
+        part_file.write_bytes(MockHttpHandler.payload)
+
+        seg = DownloadSegment(
+            id=create_segment_id(),
+            download_id=dl_id,
+            segment_index=0,
+            byte_range=ByteRange(start=0, end=payload_len - 1),
+            status=SegmentStatus.COMPLETED,
+            downloaded_bytes=payload_len,
+            temp_file_path=part_file,
+        )
+        seg_repo.save_all([seg])
+        assert not download.final_path.exists()
+
+        recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+        candidates = recovery.scan_and_reconcile()
+
+        assert len(candidates) == 1
+        recovered = candidates[0].download
+        assert recovered.status == DownloadStatus.PAUSED
+        assert not recovered.final_path.exists()  # not falsely reported COMPLETED
+
+        # A plain resume (no special recovery-aware code) now actually assembles
+        # and validates the file for real before it can become COMPLETED.
+        http_client = HttpStreamClient()
+        orchestrator = DownloadOrchestrator(
+            download=recovered,
+            download_repo=dl_repo,
+            segment_repo=seg_repo,
+            manifest_storage=manifest_storage,
+            http_client=http_client,
+        )
+        result = orchestrator.run()
+
+        assert result is True
+        assert recovered.status == DownloadStatus.COMPLETED
+        assert recovered.final_path.read_bytes() == MockHttpHandler.payload
+
+        http_client.close()
+    finally:
+        server.stop()
 
 
 if __name__ == "__main__":

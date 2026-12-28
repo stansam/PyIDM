@@ -74,7 +74,12 @@ class Download:
             DownloadStatus.QUEUED: [DownloadStatus.PENDING],  # Reset to PENDING
             DownloadStatus.INSPECTING: [DownloadStatus.PENDING],  # Reset to PENDING
             DownloadStatus.RESUMING: [DownloadStatus.DOWNLOADING, DownloadStatus.PAUSING, DownloadStatus.PAUSED],
-            DownloadStatus.VERIFYING: [DownloadStatus.ASSEMBLING, DownloadStatus.COMPLETED],  # Check assembly result
+            # A crash during VERIFYING means the final file was never actually
+            # assembled or validated (that only happens in ASSEMBLING, afterward).
+            # Recover to PAUSED, same as ASSEMBLING, rather than claiming COMPLETED
+            # with no check that the output file exists (STORE-01): a future Resume
+            # re-runs assembly/validation for real before it can become COMPLETED.
+            DownloadStatus.VERIFYING: [DownloadStatus.ASSEMBLING, DownloadStatus.PAUSED],
             DownloadStatus.ASSEMBLING: [DownloadStatus.PAUSED],  # Assembly was interrupted, go to PAUSED
         }
         
