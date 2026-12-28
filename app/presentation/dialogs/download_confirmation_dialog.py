@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import httpx
 from PySide6.QtCore import Qt, QThread, Signal
@@ -155,6 +156,129 @@ class SizeProbeThread(QThread):
             pass
 
 
+def _youtube_format_label(fmt: dict[str, Any], *, is_audio_only: bool) -> str:
+    size = fmt.get("filesize") or fmt.get("filesize_approx")
+    size_str = f" • {format_bytes_detailed(int(size))}" if isinstance(size, (int, float)) and size else ""
+    ext = fmt.get("ext") or "?"
+    if is_audio_only:
+        abr = fmt.get("abr") or fmt.get("tbr")
+        bitrate = f"{int(abr)}kbps " if isinstance(abr, (int, float)) and abr else ""
+        return f"Audio only • {bitrate}{ext}{size_str}"
+    height = fmt.get("height")
+    fps = fmt.get("fps")
+    fps_str = f"{int(fps)}fps " if isinstance(fps, (int, float)) and fps and fps > 30 else ""
+    return f"{height}p {fps_str}• {ext}{size_str}" if height else f"{ext}{size_str}"
+
+
+def _build_youtube_format_choices(raw_formats: list[dict[str, Any]]) -> list[dict[str, object]]:
+    """Reduce yt-dlp's raw format list (often 20+ entries, including
+    storyboards and duplicate itags per resolution) to one real choice per
+    distinct resolution plus a few audio-only choices.
+
+    EXT-03: YouTube signature-ciphers almost all stream URLs today, so the
+    browser extension's own discovery can only ever offer a single generic
+    "Best Available" candidate -- but the desktop app already has yt-dlp
+    installed to run the download itself, so it can resolve the *real*
+    format list directly, without the extension needing to know anything
+    about ciphering at all.
+    """
+    best_video: dict[int, dict[str, Any]] = {}
+    best_audio: dict[str, dict[str, Any]] = {}
+    for fmt in raw_formats:
+        if not isinstance(fmt, dict):
+            continue
+        format_id = fmt.get("format_id")
+        if not isinstance(format_id, str) or not format_id:
+            continue
+        vcodec = fmt.get("vcodec")
+        acodec = fmt.get("acodec")
+        has_video = vcodec not in (None, "none")
+        has_audio = acodec not in (None, "none")
+        tbr = fmt.get("tbr")
+        tbr = tbr if isinstance(tbr, (int, float)) else 0
+
+        if has_video:
+            height = fmt.get("height")
+            if not isinstance(height, int) or height <= 0:
+                continue
+            existing = best_video.get(height)
+            if existing is None or tbr > (existing.get("tbr") or 0):
+                best_video[height] = fmt
+        elif has_audio:
+            ext_raw = fmt.get("ext")
+            ext = ext_raw if isinstance(ext_raw, str) else ""
+            abr = fmt.get("abr")
+            abr = abr if isinstance(abr, (int, float)) and abr else tbr
+            existing = best_audio.get(ext)
+            if existing is None or abr > (existing.get("abr") or existing.get("tbr") or 0):
+                best_audio[ext] = fmt
+        # else: storyboard / unknown-only format, skipped entirely.
+
+    choices: list[dict[str, object]] = []
+    for height in sorted(best_video, reverse=True)[:8]:
+        fmt = best_video[height]
+        choices.append(
+            {
+                "label": _youtube_format_label(fmt, is_audio_only=False),
+                "format_id": fmt["format_id"],
+                "is_audio_only": False,
+            }
+        )
+    audio_sorted = sorted(
+        best_audio.values(), key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True
+    )
+    for fmt in audio_sorted[:3]:
+        choices.append(
+            {
+                "label": _youtube_format_label(fmt, is_audio_only=True),
+                "format_id": fmt["format_id"],
+                "is_audio_only": True,
+            }
+        )
+    return choices
+
+
+class YouTubeFormatProbeThread(QThread):
+    """Background worker resolving yt-dlp's real available formats for a
+    YouTube video, so the confirmation dialog can offer a genuine per-
+    resolution quality choice instead of always downloading "best" blind
+    (EXT-03). Runs entirely inside the desktop process, which already has
+    yt-dlp installed to execute the download -- no browser round trip needed.
+    """
+
+    formats_resolved = Signal(list)
+
+    def __init__(self, url: str) -> None:
+        super().__init__()
+        self.url = url
+
+    def run(self) -> None:
+        try:
+            import yt_dlp  # type: ignore[import-untyped]
+        except ImportError:
+            self.formats_resolved.emit([])
+            return
+
+        try:
+            with yt_dlp.YoutubeDL(
+                {"quiet": True, "no_warnings": True, "skip_download": True}
+            ) as ydl:
+                info = ydl.extract_info(self.url, download=False)
+        except Exception:
+            self.formats_resolved.emit([])
+            return
+
+        if self.isInterruptionRequested():
+            return
+
+        raw_formats = info.get("formats") if isinstance(info, dict) else None
+        if not isinstance(raw_formats, list):
+            self.formats_resolved.emit([])
+            return
+
+        self.formats_resolved.emit(_build_youtube_format_choices(raw_formats))
+
+
 class DownloadConfirmationDialog(QDialog):
     """Prominent IDM-style download prompt displaying file details and destination."""
 
@@ -180,6 +304,7 @@ class DownloadConfirmationDialog(QDialog):
         self.selected_dir = default_dir or (Path.home() / "Downloads" / "PyIDM")
         self.start_immediately = True
         self._probe_thread: SizeProbeThread | None = None
+        self._youtube_probe_thread: YouTubeFormatProbeThread | None = None
         # CONF-04: once the user picks a category themselves, the async probe's
         # content-type-based reclassification must not overwrite their choice.
         self._category_manually_changed = False
@@ -308,9 +433,17 @@ class DownloadConfirmationDialog(QDialog):
         self.variant_combo = QComboBox()
         self.variant_combo.setEnabled(False)
         variant = self.metadata.get("variant")
-        if variant and isinstance(variant, dict):
-            media_type = self.metadata.get("media_type")
-            if media_type in ("HLS", "DASH"):
+        variant_media_type = self.metadata.get("media_type")
+        if variant_media_type == "YOUTUBE":
+            # EXT-03: YouTube signature-ciphers almost all stream URLs today,
+            # so the browser extension can only ever offer a single generic
+            # candidate here -- the real per-resolution list is resolved
+            # below by YouTubeFormatProbeThread, which runs yt-dlp directly
+            # in this (the desktop) process.
+            self.variant_combo.setEnabled(True)
+            self.variant_combo.addItem("Best Available (default)", None)
+        elif variant and isinstance(variant, dict):
+            if variant_media_type in ("HLS", "DASH"):
                 self.variant_combo.setEnabled(True)
                 # For now, show the variant quality/label
                 quality = variant.get("quality_label") or variant.get("quality") or "Auto"
@@ -378,10 +511,29 @@ class DownloadConfirmationDialog(QDialog):
             self._probe_thread.content_type_resolved.connect(self._on_content_type_resolved)
             self._probe_thread.start()
 
+            if self.metadata.get("media_type") == "YOUTUBE":
+                self._youtube_probe_thread = YouTubeFormatProbeThread(self.raw_url)
+                self._youtube_probe_thread.formats_resolved.connect(self._on_youtube_formats_resolved)
+                self._youtube_probe_thread.start()
+
     def _on_size_resolved(self, formatted_size: str, _size_bytes: int) -> None:
         """Dynamically update the size label when the exact byte count is retrieved."""
         self.size_label.setText(f"<b>{formatted_size}</b>")
         self.size_label.setStyleSheet("color: #4ade80;")
+
+    def _on_youtube_formats_resolved(self, choices: list[dict[str, object]]) -> None:
+        """EXT-03: append the real per-resolution choices yt-dlp found,
+        alongside the "Best Available (default)" entry already in place."""
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            self.variant_combo.addItem(
+                str(choice.get("label", "")),
+                {
+                    "format_id": choice.get("format_id"),
+                    "is_audio_only": bool(choice.get("is_audio_only")),
+                },
+            )
 
     def _on_category_manually_changed(self) -> None:
         self._category_manually_changed = True
@@ -426,6 +578,10 @@ class DownloadConfirmationDialog(QDialog):
             self._probe_thread.requestInterruption()
             self._probe_thread.quit()
             self._probe_thread.wait(2000)
+        if self._youtube_probe_thread is not None and self._youtube_probe_thread.isRunning():
+            self._youtube_probe_thread.requestInterruption()
+            self._youtube_probe_thread.quit()
+            self._youtube_probe_thread.wait(2000)
         super().closeEvent(event)  # type: ignore[arg-type]
 
     def get_result(self) -> tuple[str, str, Path, int, DownloadCategory, dict[str, object]]:
@@ -453,10 +609,27 @@ class DownloadConfirmationDialog(QDialog):
         else:
             category = DownloadCategory.OTHER
 
+        # EXT-03: if the user picked a real resolution from the YouTube
+        # quality picker, carry that choice through as the variant YouTubeBackend
+        # reads; otherwise (no choice made, or a non-YouTube download) keep
+        # whatever variant metadata arrived with the request, unchanged.
+        resolved_variant: object = self.metadata.get("variant")
+        if self.metadata.get("media_type") == "YOUTUBE":
+            picked = self.variant_combo.currentData()
+            if isinstance(picked, dict) and picked.get("format_id"):
+                base_variant = self.metadata.get("variant")
+                video_id = base_variant.get("video_id") if isinstance(base_variant, dict) else None
+                resolved_variant = {
+                    "kind": "youtube-format",
+                    "format_id": picked["format_id"],
+                    "is_audio_only": bool(picked.get("is_audio_only")),
+                    "video_id": video_id,
+                }
+
         # Return metadata for downstream use
         returned_metadata = {
             "media_type": self.metadata.get("media_type"),
-            "variant": self.metadata.get("variant"),
+            "variant": resolved_variant,
             "companion_audio_url": self.metadata.get("companion_audio_url"),
             "is_live": self.metadata.get("is_live"),
             "codecs": self.metadata.get("codecs"),

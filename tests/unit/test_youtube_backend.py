@@ -34,10 +34,12 @@ class _FakeYoutubeDL:
     """
 
     seen_temp_dirs: list[Path] = []
+    seen_formats: list[str] = []
 
     def __init__(self, opts: dict[str, Any]) -> None:
         self.opts = opts
         _FakeYoutubeDL.seen_temp_dirs.append(Path(opts["outtmpl"]).parent)
+        _FakeYoutubeDL.seen_formats.append(opts["format"])
 
     def __enter__(self) -> _FakeYoutubeDL:
         return self
@@ -63,6 +65,7 @@ class _FakeYoutubeDL:
 @pytest.fixture(autouse=True)
 def _reset_fake_dl() -> None:
     _FakeYoutubeDL.seen_temp_dirs = []
+    _FakeYoutubeDL.seen_formats = []
 
 
 def _install_fake_yt_dlp(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,6 +160,59 @@ def test_youtube_backend_requires_yt_dlp_installed(
 
     with pytest.raises(RuntimeError, match="yt-dlp"):
         backend.execute(download, threading.Event(), threading.Event(), HttpStreamClient())
+
+
+def test_youtube_backend_uses_selected_video_format_id_from_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EXT-03: a quality picked in DownloadConfirmationDialog's YouTube
+    picker arrives as download.variant["format_id"]; a video-only format
+    must still be merged with the best audio track."""
+    _install_fake_yt_dlp(monkeypatch)
+    download = _make_download(tmp_path)
+    download.variant = {
+        "kind": "youtube-format",
+        "format_id": "137",
+        "is_audio_only": False,
+        "video_id": "abc123",
+    }
+    backend = YouTubeBackend()
+
+    backend.execute(download, threading.Event(), threading.Event(), HttpStreamClient())
+
+    assert _FakeYoutubeDL.seen_formats == ["137+bestaudio/best"]
+
+
+def test_youtube_backend_uses_selected_audio_only_format_id_without_merging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_yt_dlp(monkeypatch)
+    download = _make_download(tmp_path)
+    download.variant = {
+        "kind": "youtube-format",
+        "format_id": "140",
+        "is_audio_only": True,
+        "video_id": "abc123",
+    }
+    backend = YouTubeBackend()
+
+    backend.execute(download, threading.Event(), threading.Event(), HttpStreamClient())
+
+    assert _FakeYoutubeDL.seen_formats == ["140"]
+
+
+def test_youtube_backend_falls_back_to_best_when_no_format_id_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No variant at all (today's unchanged default) still works exactly
+    as before this change."""
+    _install_fake_yt_dlp(monkeypatch)
+    download = _make_download(tmp_path)
+    backend = YouTubeBackend()
+
+    backend.execute(download, threading.Event(), threading.Event(), HttpStreamClient())
+
+    assert _FakeYoutubeDL.seen_formats == ["bestvideo+bestaudio/best"]
 
 
 def test_youtube_backend_requires_ffmpeg(

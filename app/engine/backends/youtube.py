@@ -79,10 +79,22 @@ class YouTubeBackend(DownloadBackend):
                         ),
                     )
 
+        # EXT-03: a confirmation-dialog-resolved quality choice (see
+        # DownloadConfirmationDialog's YouTubeFormatProbeThread) lands here as
+        # download.variant["format_id"]; falls back to yt-dlp's own "best"
+        # heuristic when no specific format was chosen (e.g. dialog disabled,
+        # or GUI not running at enqueue time).
+        variant = download.variant if isinstance(download.variant, dict) else {}
+        format_id = variant.get("format_id")
+        if isinstance(format_id, str) and format_id:
+            format_selector = format_id if variant.get("is_audio_only") else f"{format_id}+bestaudio/best"
+        else:
+            format_selector = "bestvideo+bestaudio/best"
+
         outtmpl = str(temp_dir / "%(id)s.%(ext)s")
         ydl_opts: dict[str, Any] = {
             "outtmpl": outtmpl,
-            "format": "bestvideo+bestaudio/best",
+            "format": format_selector,
             "merge_output_format": "mp4",
             "quiet": True,
             "no_warnings": True,
