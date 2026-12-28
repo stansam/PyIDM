@@ -12,6 +12,7 @@ from app.domain.downloads.interfaces.repositories import (
     DownloadRepository,
     SegmentRepository,
 )
+from app.domain.downloads.value_objects.ids import DownloadId
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
 
 
@@ -192,7 +193,118 @@ class RecoveryManager:
             except Exception as e:
                 logger.error(f"Failed to reconstruct download from manifest {temp_dir.name}: {e}")
 
+        candidates.extend(self._scan_media_backend_orphans())
         return candidates
+
+    def _scan_media_backend_orphans(self) -> list[RecoveryCandidate]:
+        """Find orphaned HLS/DASH/Mux/YouTube temp dirs via the breadcrumb registry.
+
+        These backends keep their temp dirs beside each download's own
+        destination directory rather than under `self._manifest_storage`'s
+        central temp dir, so they can't be found by the plain directory walk
+        above; `DownloadOrchestrator` records a pointer to each one's
+        destination directory for exactly this case.
+        """
+        from app.domain.downloads.value_objects.ids import parse_download_id
+        from app.engine.recovery import media_backend_registry
+
+        candidates: list[RecoveryCandidate] = []
+        registry = media_backend_registry.load_all(self._manifest_storage.temp_base_dir)
+
+        for id_str, destination_dir in registry.items():
+            try:
+                download_id = parse_download_id(id_str)
+            except ValueError:
+                continue
+
+            if self._download_repo.get_by_id(download_id):
+                # Already handled by get_active()/scan_and_reconcile(); prune
+                # the now-redundant breadcrumb.
+                media_backend_registry.unregister(self._manifest_storage.temp_base_dir, download_id)
+                continue
+
+            found_temp_dir = self._find_media_backend_temp_dir(destination_dir, id_str)
+            if found_temp_dir is None:
+                # Backend already cleaned up after itself (completed/cancelled
+                # normally) without the orchestrator having a chance to prune
+                # the breadcrumb, or the dir was removed by hand.
+                media_backend_registry.unregister(self._manifest_storage.temp_base_dir, download_id)
+                continue
+
+            try:
+                candidate = self._reconstruct_media_backend_orphan(
+                    download_id, destination_dir, found_temp_dir
+                )
+                candidates.append(candidate)
+                media_backend_registry.unregister(self._manifest_storage.temp_base_dir, download_id)
+            except Exception as e:
+                logger.error(f"Failed to reconstruct media-backend orphan {id_str}: {e}")
+
+        return candidates
+
+    @staticmethod
+    def _find_media_backend_temp_dir(destination_dir: Path, download_id_str: str) -> Path | None:
+        """Return whichever of the known HLS/DASH/Mux/YouTube temp-dir shapes exists."""
+        candidates = (
+            destination_dir / ".pyidm_hls_temp" / download_id_str,
+            destination_dir / ".pyidm_dash_temp" / download_id_str,
+            destination_dir / f".pyidm_dash_{download_id_str}",
+            destination_dir / f".pyidm_mux_{download_id_str}",
+            destination_dir / f".pyidm_youtube_{download_id_str}",
+        )
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _reconstruct_media_backend_orphan(
+        self, download_id: DownloadId, destination_dir: Path, found_temp_dir: Path
+    ) -> RecoveryCandidate:
+        """Land an orphaned HLS/DASH/Mux/YouTube temp dir in FAILED with Refresh Link.
+
+        Unlike `_reconstruct_from_manifest`'s standard-engine case, none of
+        these backends persist enough (filename, companion-audio URL, DASH
+        variant, custom headers) to safely reconstruct a resumable download
+        even when a source URL happens to be known (HLS/DASH manifests do
+        record their playlist/MPD URL) -- so this is treated uniformly with
+        Mux/YouTube (which record no URL at all) rather than guessing.
+        Already-fetched segment/partial data is left on disk untouched: once
+        the user supplies the real link, a normal resume targets this same
+        `download_id` and destination directory, and the backend picks the
+        partial data back up on its own.
+        """
+        from datetime import UTC, datetime
+
+        from app.domain.downloads.enums.failure_category import FailureCategory
+        from app.domain.downloads.value_objects.url import DownloadUrl
+
+        created_at = datetime.fromtimestamp(found_temp_dir.stat().st_ctime, tz=UTC)
+
+        dl = Download(
+            id=download_id,
+            url=DownloadUrl.parse("http://example.com/placeholder"),
+            destination_directory=destination_dir,
+            filename=f"recovered_{download_id}",
+            status=DownloadStatus.FAILED,
+            created_at=created_at,
+            error_message=(
+                "Recovered after a crash; this was a streaming (HLS/DASH/muxed/YouTube) "
+                "download and its original URL could not be determined — use Refresh Link "
+                "to resume. Already-downloaded data was left in place."
+            ),
+            error_category=FailureCategory.UNKNOWN,
+        )
+        self._download_repo.save(dl)
+
+        return RecoveryCandidate(
+            download=dl,
+            is_recoverable=True,
+            reconciled_bytes=0,
+            reason=(
+                f"Found orphaned media-backend temp dir at {found_temp_dir}; landed in FAILED "
+                "since the original URL is unknown — use Refresh Link to resume"
+            ),
+        )
 
     def _reconstruct_from_manifest(self, manifest) -> RecoveryCandidate | None:
         """Reconstruct a Download entity and its segments from a manifest."""

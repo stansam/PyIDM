@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -583,6 +584,254 @@ def test_store_02_orphaned_temp_dir_lands_in_failed_and_refresh_link_then_resume
         assert recovered.final_path.read_bytes() == MockHttpHandler.payload
 
         http_client.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(
+    "temp_dir_name",
+    [
+        ".pyidm_hls_temp/{id}",
+        ".pyidm_dash_temp/{id}",
+        ".pyidm_dash_{id}",
+        ".pyidm_mux_{id}",
+        ".pyidm_youtube_{id}",
+    ],
+)
+def test_scan_orphaned_temp_dirs_finds_media_backend_temp_dir_via_registry(
+    tmp_path: Path, temp_dir_name: str
+) -> None:
+    """ENGINE-07 follow-up: the 4 specialized backends keep their temp dirs
+    beside each download's own destination directory rather than under the
+    engine's central temp dir, so they can't be found by the plain directory
+    walk `scan_orphaned_temp_dirs()` already does for the standard engine.
+    `DownloadOrchestrator` leaves a breadcrumb (download_id -> destination
+    dir) for exactly this case; this proves the scan can follow it to each
+    of the 5 known temp-dir shapes."""
+    from app.engine.recovery import media_backend_registry
+
+    db_path = tmp_path / "test.db"
+    engine = create_sqlite_engine(db_path)
+    init_database(engine)
+    session_factory = create_session_factory(engine)
+
+    dl_repo = SqlDownloadRepository(session_factory)
+    seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+    manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+    orphan_id = create_download_id()
+    destination_dir = tmp_path / "Downloads"
+    backend_temp_dir = destination_dir / temp_dir_name.format(id=orphan_id)
+    backend_temp_dir.mkdir(parents=True)
+    (backend_temp_dir / "placeholder.part").write_bytes(b"partial data")
+
+    media_backend_registry.register(manifest_storage.temp_base_dir, orphan_id, destination_dir)
+
+    recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+    candidates = recovery.scan_orphaned_temp_dirs()
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate.download.id == orphan_id
+    assert candidate.download.status == DownloadStatus.FAILED
+    assert candidate.download.destination_directory == destination_dir
+    assert candidate.download.error_message is not None
+    assert "Refresh Link" in candidate.download.error_message
+    assert dl_repo.get_by_id(orphan_id) is not None
+
+    # Breadcrumb is pruned once it's been turned into a real DB row.
+    assert media_backend_registry.load_all(manifest_storage.temp_base_dir) == {}
+
+    # The already-downloaded data is left in place, untouched.
+    assert (backend_temp_dir / "placeholder.part").read_bytes() == b"partial data"
+
+
+def test_scan_orphaned_temp_dirs_skips_registry_entry_when_db_row_still_exists(
+    tmp_path: Path,
+) -> None:
+    """A breadcrumb is harmless once the download's real DB row is intact
+    again (e.g. it was never actually lost, or scan_and_reconcile() already
+    handled it) -- it must not be reconstructed a second time."""
+    from app.engine.recovery import media_backend_registry
+
+    db_path = tmp_path / "test.db"
+    engine = create_sqlite_engine(db_path)
+    init_database(engine)
+    session_factory = create_session_factory(engine)
+
+    dl_repo = SqlDownloadRepository(session_factory)
+    seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+    manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+    destination_dir = tmp_path / "Downloads"
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("http://example.com/playlist.m3u8"),
+        destination_directory=destination_dir,
+        filename="still_tracked.mp4",
+        status=DownloadStatus.DOWNLOADING,
+    )
+    dl_repo.save(dl)
+
+    backend_temp_dir = destination_dir / ".pyidm_hls_temp" / str(dl.id)
+    backend_temp_dir.mkdir(parents=True)
+    media_backend_registry.register(manifest_storage.temp_base_dir, dl.id, destination_dir)
+
+    recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+    candidates = recovery.scan_orphaned_temp_dirs()
+
+    assert candidates == []
+    assert media_backend_registry.load_all(manifest_storage.temp_base_dir) == {}
+
+
+def test_scan_orphaned_temp_dirs_prunes_stale_registry_entry_when_temp_dir_already_gone(
+    tmp_path: Path,
+) -> None:
+    """A breadcrumb can outlive the temp dir it points at (e.g. the backend
+    already cleaned up after a normal completion/cancel before the
+    orchestrator pruned the entry) -- the scan must clean it up quietly
+    rather than fabricate a download for data that no longer exists."""
+    from app.engine.recovery import media_backend_registry
+
+    db_path = tmp_path / "test.db"
+    engine = create_sqlite_engine(db_path)
+    init_database(engine)
+    session_factory = create_session_factory(engine)
+
+    dl_repo = SqlDownloadRepository(session_factory)
+    seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+    manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+    orphan_id = create_download_id()
+    destination_dir = tmp_path / "Downloads"
+    destination_dir.mkdir(parents=True)
+    media_backend_registry.register(manifest_storage.temp_base_dir, orphan_id, destination_dir)
+
+    recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+    candidates = recovery.scan_orphaned_temp_dirs()
+
+    assert candidates == []
+    assert dl_repo.get_by_id(orphan_id) is None
+    assert media_backend_registry.load_all(manifest_storage.temp_base_dir) == {}
+
+
+def test_full_crash_recovery_resumes_hls_download_from_partial_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End-to-end: a real orchestrator run against a real HLSBackend writes
+    its own breadcrumb and pauses mid-flight; simulating a total DB-row loss
+    (not just a crash mid-status-update, which scan_and_reconcile() already
+    covers) still lets scan_orphaned_temp_dirs() find it, and Refresh Link +
+    Resume picks the already-fetched segments back up from disk rather than
+    re-fetching everything."""
+    from app.engine.backends.ffmpeg_runner import FFmpegRunner
+    from app.engine.downloader.orchestrator import DownloadOrchestrator
+    from app.engine.recovery import media_backend_registry
+    from tests.fixtures.mock_media_server import MockMediaServer
+
+    vod_playlist = b"""#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:2
+#EXTINF:2.0,
+/seg0.ts
+#EXTINF:2.0,
+/seg1.ts
+#EXTINF:2.0,
+/seg2.ts
+#EXT-X-ENDLIST
+"""
+    server = MockMediaServer(
+        {
+            "/playlist.m3u8": vod_playlist,
+            "/seg0.ts": b"TS0" * 10,
+            "/seg1.ts": b"TS1" * 10,
+            "/seg2.ts": b"TS2" * 10,
+        }
+    )
+    server.start()
+    try:
+        db_path = tmp_path / "test.db"
+        engine = create_sqlite_engine(db_path)
+        init_database(engine)
+        session_factory = create_session_factory(engine)
+        dl_repo = SqlDownloadRepository(session_factory)
+        seg_repo = SqlSegmentRepository(session_factory, tmp_path / ".pyidm_temp")
+        manifest_storage = JsonManifestStorage(tmp_path / ".pyidm_temp")
+
+        destination_dir = tmp_path / "Downloads"
+        download = Download(
+            id=create_download_id(),
+            url=DownloadUrl.parse(server.url + "/playlist.m3u8"),
+            destination_directory=destination_dir,
+            filename="hls_crash.mp4",
+        )
+        dl_repo.save(download)
+
+        http_client = HttpStreamClient()
+        orchestrator = DownloadOrchestrator(
+            download=download,
+            download_repo=dl_repo,
+            segment_repo=seg_repo,
+            manifest_storage=manifest_storage,
+            http_client=http_client,
+        )
+
+        t = threading.Thread(target=orchestrator.run)
+        t.start()
+        orchestrator.request_pause()
+        t.join(timeout=5.0)
+        http_client.close()
+
+        # The orchestrator must have left a breadcrumb while the backend ran.
+        assert media_backend_registry.load_all(manifest_storage.temp_base_dir) == {
+            str(download.id): destination_dir
+        }
+
+        # Simulate total DB-row loss -- worse than a plain crash, where the
+        # row (and its status) would still be there for scan_and_reconcile().
+        dl_repo.delete(download.id)
+        assert dl_repo.get_by_id(download.id) is None
+
+        recovery = RecoveryManager(dl_repo, seg_repo, manifest_storage)
+        candidates = recovery.scan_orphaned_temp_dirs()
+
+        assert len(candidates) == 1
+        recovered = candidates[0].download
+        assert recovered.id == download.id
+        status_after_scan = recovered.status
+        assert status_after_scan == DownloadStatus.FAILED
+        assert recovered.destination_directory == destination_dir
+
+        # User supplies the real playlist URL via Refresh Link, then resumes.
+        recovered.refresh_link(DownloadUrl.parse(server.url + "/playlist.m3u8"))
+        dl_repo.save(recovered)
+
+        def fake_concat(
+            _filelist_path: Path,
+            output_path: Path,
+            _cancel_event: threading.Event | None = None,
+        ) -> bool:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(b"concatenated-output")
+            return True
+
+        monkeypatch.setattr(FFmpegRunner, "concat", staticmethod(fake_concat))
+
+        http_client2 = HttpStreamClient()
+        resumed = DownloadOrchestrator(
+            download=recovered,
+            download_repo=dl_repo,
+            segment_repo=seg_repo,
+            manifest_storage=manifest_storage,
+            http_client=http_client2,
+        )
+        result = resumed.run()
+
+        assert result is True
+        assert recovered.status == DownloadStatus.COMPLETED
+        assert recovered.final_path.read_bytes() == b"concatenated-output"
+
+        http_client2.close()
     finally:
         server.stop()
 

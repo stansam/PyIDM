@@ -1,4 +1,19 @@
-"""CLI launcher for PyIDM Native Messaging Host."""
+"""CLI launcher for PyIDM Native Messaging Host.
+
+ARCH-02 note: this module's `main()` is a second process's composition
+root -- it constructs `Container` directly, same as `app/main.py` does for
+the GUI process -- which is a legitimate, accepted exception to "infra
+doesn't import the application layer." Composition roots are exempt from
+that rule everywhere; this one just happens to be reached by launching a
+script under `app/infrastructure/browser/` (where the native-messaging
+manifest `registration.py` writes must point an OS-level browser at an
+exact file path) rather than living at the top level like `app/main.py`.
+Moving it there was considered and deferred: any already-registered native
+host would need to be re-registered, for a purely cosmetic improvement.
+`server.py`/`native_host.py` themselves (the actual infra adapters this
+process builds) depend on the narrow `BrowserBridgeContext` protocol
+instead of the full `Container`, which is the substantive half of ARCH-02.
+"""
 
 from __future__ import annotations
 

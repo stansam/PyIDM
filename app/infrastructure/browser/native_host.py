@@ -14,7 +14,7 @@ from typing import IO
 
 import httpx
 
-from app.application.container import Container
+from app.application.browser_bridge import BrowserBridgeContext
 from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.services.filename_resolver import FilenameResolver
 from app.domain.downloads.value_objects.headers import HttpHeaders
@@ -71,7 +71,7 @@ class NativeMessagingHost:
 
     def __init__(
         self,
-        container: Container,
+        container: BrowserBridgeContext,
         in_stream: IO[bytes] | None = None,
         out_stream: IO[bytes] | None = None,
     ) -> None:

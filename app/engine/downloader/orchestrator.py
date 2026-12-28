@@ -25,6 +25,7 @@ from app.engine.backends.factory import DownloadBackendFactory
 from app.engine.monitoring.progress_aggregator import ProgressAggregator
 from app.engine.validation.download_validator import DownloadValidator
 from app.engine.monitoring.token_bucket import TokenBucket
+from app.engine.recovery import media_backend_registry
 from app.engine.retry.retry_coordinator import ErrorClassifier, RetryCoordinator
 from app.engine.workers.segment_worker import SegmentWorker
 from app.engine.workers.worker_pool import WorkerPool
@@ -177,6 +178,16 @@ class DownloadOrchestrator:
                         self.download.id, DownloadStatus.DOWNLOADING
                     )
 
+                # Specialized backends keep their temp dirs beside the final
+                # destination rather than under the engine's own central temp
+                # dir, so there is no single root to scan for them on an
+                # orphan recovery pass (DB row lost entirely). Leave a
+                # breadcrumb there pointing at the destination directory.
+                media_backend_registry.register(
+                    self.manifest_storage.temp_base_dir,
+                    self.download.id,
+                    self.download.final_path.parent,
+                )
                 result = backend.execute(
                     self.download,
                     self.cancel_event,
@@ -185,6 +196,10 @@ class DownloadOrchestrator:
                     self.progress_reporter,
                     live_cap_seconds=self.live_cap_seconds if self.download.is_live else None,
                 )
+                if result is BackendResult.COMPLETED:
+                    media_backend_registry.unregister(
+                        self.manifest_storage.temp_base_dir, self.download.id
+                    )
                 if result is BackendResult.PAUSED:
                     self.download.set_status(DownloadStatus.PAUSED)
                     self.download_repo.save(self.download)

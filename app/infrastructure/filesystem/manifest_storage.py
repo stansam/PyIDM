@@ -246,6 +246,10 @@ class JsonManifestStorage:
         self._temp_base_dir = temp_base_dir
         self._max_temp_bytes = int(max_temp_size_gb * 1024**3)
 
+    @property
+    def temp_base_dir(self) -> Path:
+        return self._temp_base_dir
+
     def get_manifest_path(self, download_id: DownloadId) -> Path:
         return self._temp_base_dir / str(download_id) / DEFAULT_MANIFEST_NAME
 

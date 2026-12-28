@@ -14,7 +14,7 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 from PySide6.QtCore import Qt
 
-from app.application.container import Container
+from app.application.browser_bridge import BrowserBridgeContext
 from app.domain.downloads.services.category_classifier import CategoryClassifier
 from app.domain.downloads.value_objects.headers import HttpHeaders
 from app.domain.downloads.value_objects.url import DownloadUrl
@@ -45,7 +45,7 @@ class AddDownloadPayload(BaseModel):
     cookies: str | None = None
 
 
-def create_browser_api_app(container: Container) -> FastAPI:
+def create_browser_api_app(container: BrowserBridgeContext) -> FastAPI:
     """Create a secured FastAPI app for local browser extension communication."""
     app = FastAPI(title="PyIDM Local API", version="1.0.0")
 
@@ -228,7 +228,7 @@ def create_browser_api_app(container: Container) -> FastAPI:
 class LocalApiServer:
     """Wrapper managing the background uvicorn/FastAPI server thread."""
 
-    def __init__(self, container: Container) -> None:
+    def __init__(self, container: BrowserBridgeContext) -> None:
         self.container = container
         self.app = create_browser_api_app(container)
         self.server: uvicorn.Server | None = None
