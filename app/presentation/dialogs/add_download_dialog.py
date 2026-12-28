@@ -31,7 +31,12 @@ from app.presentation.icons import (
 class AddDownloadDialog(QDialog):
     """Dialog allowing user to configure and enqueue a new download URL."""
 
-    def __init__(self, default_dir: Path, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        default_dir: Path,
+        parent: QWidget | None = None,
+        default_connections: int = 4,
+    ) -> None:
         super().__init__(parent)
         self.icons = get_icon_manager()
 
@@ -73,7 +78,7 @@ class AddDownloadDialog(QDialog):
 
         self.conn_spin = QSpinBox()
         self.conn_spin.setRange(1, 32)
-        self.conn_spin.setValue(4)
+        self.conn_spin.setValue(default_connections)
         form.addRow("Connections:", self.conn_spin)
 
         layout.addLayout(form)

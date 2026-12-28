@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.application.container import Container
 from app.engine.recovery.recovery_manager import RecoveryManager
-from app.infrastructure.configuration.app_settings import AppSettings
+from app.infrastructure.configuration.settings_store import SettingsStore
 from app.presentation.themes.theme_manager import ThemeManager
 from app.presentation.windows.main_window import MainWindow
 
@@ -24,7 +24,7 @@ def main() -> int:
     app.setApplicationName("PyIDM")
     app.setOrganizationName("PyIDM")
 
-    settings = AppSettings()
+    settings = SettingsStore.load()
     container = Container(settings)
 
     # 1. Startup crash recovery scan

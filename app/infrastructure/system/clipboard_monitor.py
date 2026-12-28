@@ -40,6 +40,15 @@ class ClipboardMonitor(QObject):
                 pass
             self._clipboard = None
 
+    def set_enabled(self, enabled: bool) -> None:
+        """Toggle monitoring live, attaching/detaching the clipboard listener as needed."""
+        self.enabled = enabled
+        if enabled:
+            if self._clipboard is None:
+                self.start()
+        else:
+            self.stop()
+
     def _on_clipboard_changed(self) -> None:
         if not self.enabled or self._clipboard is None:
             return

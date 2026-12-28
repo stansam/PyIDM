@@ -350,6 +350,7 @@ class MainWindow(QMainWindow):
             parent=self,
             default_dir=self.container.settings.download_dir,
             initial_url=initial_url,
+            default_connections=self.container.settings.default_connections,
         )
         if dl is not None:
             self._register_and_enqueue(dl)
@@ -571,12 +572,18 @@ class MainWindow(QMainWindow):
 
     def _on_open_settings(self) -> None:
         if self._actions_ctrl.show_settings(self, self.container.settings):
-            if self.container.settings.global_speed_limit_bps:
-                self.container.download_manager.set_global_speed_limit(
-                    self.container.settings.global_speed_limit_bps
+            self.container.save_settings()
+            self.container.apply_settings()
+
+            if self._clipboard_monitor is not None:
+                self._clipboard_monitor.set_enabled(
+                    self.container.settings.enable_clipboard_monitor
                 )
-            else:
-                self.container.download_manager.set_global_speed_limit(None)
+            elif self.container.settings.enable_clipboard_monitor:
+                self._clipboard_monitor = ClipboardMonitor(
+                    on_url_detected=self._on_clipboard_url_detected,
+                    enabled=True,
+                )
 
             app = QApplication.instance()
             if isinstance(app, QApplication):

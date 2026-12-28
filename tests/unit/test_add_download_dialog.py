@@ -1,4 +1,5 @@
-"""Regression tests for AddDownloadDialog filename sanitization (CONF-01)."""
+"""Regression tests for AddDownloadDialog filename sanitization (CONF-01) and
+default-connections wiring (UI-04)."""
 
 from pathlib import Path
 
@@ -37,3 +38,19 @@ def test_add_download_dialog_falls_back_safely_for_all_traversal_filename(
     _, filename, dest_dir, _ = dialog.get_result()
     assert filename == "download.bin"
     assert (dest_dir / filename).resolve().parent == tmp_path.resolve()
+
+
+def test_add_download_dialog_defaults_connections_from_settings(qtbot, tmp_path: Path) -> None:
+    dialog = AddDownloadDialog(default_dir=tmp_path, default_connections=8)
+    qtbot.addWidget(dialog)
+
+    assert dialog.conn_spin.value() == 8
+
+
+def test_add_download_dialog_falls_back_to_four_connections_by_default(
+    qtbot, tmp_path: Path
+) -> None:
+    dialog = AddDownloadDialog(default_dir=tmp_path)
+    qtbot.addWidget(dialog)
+
+    assert dialog.conn_spin.value() == 4

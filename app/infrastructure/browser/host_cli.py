@@ -65,9 +65,9 @@ def main() -> int:
     try:
         from app.application.container import Container
         from app.infrastructure.browser.native_host import NativeMessagingHost
-        from app.infrastructure.configuration.app_settings import AppSettings
+        from app.infrastructure.configuration.settings_store import SettingsStore
 
-        settings = AppSettings()
+        settings = SettingsStore.load()
         container = Container(settings)
         host = NativeMessagingHost(
             container,

@@ -26,9 +26,10 @@ class DownloadActionsController:
         parent: QWidget,
         default_dir: Path,
         initial_url: str | None = None,
+        default_connections: int = 4,
     ) -> Download | None:
         """Display AddDownloadDialog and return created Download entity or None if cancelled."""
-        dlg = AddDownloadDialog(default_dir, parent)
+        dlg = AddDownloadDialog(default_dir, parent, default_connections=default_connections)
         if initial_url:
             dlg.url_edit.setText(initial_url)
         if dlg.exec():
