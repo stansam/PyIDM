@@ -396,3 +396,52 @@ def test_main_window_backward_compatibility_and_facade(qtbot: QtBot, tmp_path: P
     assert window._search_query == "sample"
     window._on_search_changed("")
     assert window._search_query == ""
+
+
+def test_pause_action_disabled_during_verifying_and_assembling(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    """AR-13/DEC-4: the toolbar's pause_action must mirror the context menu's
+    Pause visibility rule (DOWNLOADING only), so a download can never be
+    paused mid-VERIFYING/ASSEMBLING - a brief, near-atomic finalization phase
+    where pausing is never meaningful."""
+    settings = AppSettings(
+        download_dir=tmp_path / "downloads",
+        temp_dir=tmp_path / "temp",
+        db_path=tmp_path / "gui_test_pause_gate.db",
+    )
+    container = Container(settings)
+
+    dl = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/movie.mkv"),
+        destination_directory=tmp_path,
+        filename="movie.mkv",
+        status=DownloadStatus.DOWNLOADING,
+    )
+    container.download_repo.save(dl)
+
+    window = MainWindow(container)
+    qtbot.addWidget(window)
+    window.show()
+
+    window.table_view.selectRow(0)
+    assert window.pause_action.isEnabled()
+
+    for blocked_status in (DownloadStatus.VERIFYING, DownloadStatus.ASSEMBLING):
+        dl.status = blocked_status
+        container.download_repo.save(dl)
+        window._refresh_downloads()
+        window.table_view.selectRow(0)
+        assert not window.pause_action.isEnabled(), blocked_status
+
+    dl.status = DownloadStatus.DOWNLOADING
+    container.download_repo.save(dl)
+    window._refresh_downloads()
+    window.table_view.selectRow(0)
+    assert window.pause_action.isEnabled()
+
+    # No selection at all must also disable it (there is nothing to pause).
+    window.table_view.clearSelection()
+    window._update_action_states()
+    assert not window.pause_action.isEnabled()

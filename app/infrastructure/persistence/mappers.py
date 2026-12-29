@@ -21,6 +21,7 @@ from app.domain.downloads.value_objects.ids import (
     parse_queue_id,
     parse_segment_id,
 )
+from app.domain.downloads.value_objects.retry_policy import RetryPolicy
 from app.domain.downloads.value_objects.url import DownloadUrl
 from app.infrastructure.persistence.models import DownloadModel, DownloadSegmentModel
 from app.shared.types import Priority
@@ -33,6 +34,13 @@ class ModelMapper:
 
     @staticmethod
     def to_download_model(entity: Download) -> DownloadModel:
+        retry_policy_dict: dict[str, float | int | bool] = {
+            "max_attempts": entity.retry_policy.max_attempts,
+            "base_delay_seconds": entity.retry_policy.base_delay_seconds,
+            "max_delay_seconds": entity.retry_policy.max_delay_seconds,
+            "multiplier": entity.retry_policy.multiplier,
+            "jitter": entity.retry_policy.jitter,
+        }
         return DownloadModel(
             id=str(entity.id),
             url=entity.url.raw,
@@ -58,6 +66,14 @@ class ModelMapper:
             completed_at=int(entity.completed_at.timestamp() * 1000)
             if entity.completed_at
             else None,
+            media_type=entity.media_type,
+            variant=json.dumps(entity.variant) if entity.variant is not None else None,
+            companion_audio_url=entity.companion_audio_url,
+            is_live=entity.is_live,
+            codecs=entity.codecs,
+            expected_checksum=entity.expected_checksum,
+            checksum_algo=entity.checksum_algo,
+            retry_policy=json.dumps(retry_policy_dict),
         )
 
     @staticmethod
@@ -75,6 +91,56 @@ class ModelMapper:
             except Exception as e:
                 logger.warning(f"Unexpected error decoding custom_headers for download {model.id}: {e}")
                 headers_dict = {}
+
+        variant_dict: dict[str, object] | None = None
+        if model.variant:
+            try:
+                parsed_variant: object = json.loads(model.variant)
+                variant_dict = parsed_variant if isinstance(parsed_variant, dict) else None
+            except json.JSONDecodeError as e:
+                logger.warning(
+                    f"Failed to decode variant for download {model.id}: {e}. "
+                    f"Raw data: {model.variant[:200]}"
+                )
+                variant_dict = None
+            except Exception as e:
+                logger.warning(f"Unexpected error decoding variant for download {model.id}: {e}")
+                variant_dict = None
+
+        retry_policy = RetryPolicy()
+        if model.retry_policy:
+            try:
+                parsed_retry_policy: object = json.loads(model.retry_policy)
+                if isinstance(parsed_retry_policy, dict):
+                    defaults = RetryPolicy()
+                    retry_policy = RetryPolicy(
+                        max_attempts=int(
+                            parsed_retry_policy.get("max_attempts", defaults.max_attempts)
+                        ),
+                        base_delay_seconds=float(
+                            parsed_retry_policy.get(
+                                "base_delay_seconds", defaults.base_delay_seconds
+                            )
+                        ),
+                        max_delay_seconds=float(
+                            parsed_retry_policy.get(
+                                "max_delay_seconds", defaults.max_delay_seconds
+                            )
+                        ),
+                        multiplier=float(
+                            parsed_retry_policy.get("multiplier", defaults.multiplier)
+                        ),
+                        jitter=bool(parsed_retry_policy.get("jitter", defaults.jitter)),
+                    )
+            except json.JSONDecodeError as e:
+                logger.warning(
+                    f"Failed to decode retry_policy for download {model.id}: {e}. "
+                    f"Raw data: {model.retry_policy[:200]}"
+                )
+                retry_policy = RetryPolicy()
+            except Exception as e:
+                logger.warning(f"Unexpected error decoding retry_policy for download {model.id}: {e}")
+                retry_policy = RetryPolicy()
 
         return Download(
             id=parse_download_id(model.id),
@@ -103,6 +169,14 @@ class ModelMapper:
             completed_at=datetime.fromtimestamp(model.completed_at / 1000.0, tz=UTC)
             if model.completed_at
             else None,
+            media_type=model.media_type,
+            variant=variant_dict,
+            companion_audio_url=model.companion_audio_url,
+            is_live=model.is_live,
+            codecs=model.codecs,
+            expected_checksum=model.expected_checksum,
+            checksum_algo=model.checksum_algo,
+            retry_policy=retry_policy,
         )
 
     @staticmethod

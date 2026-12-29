@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QItemSelection, QPoint, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -142,6 +142,10 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(1, 0)
         self.splitter.setStretchFactor(2, 1)
         self._main_layout.addWidget(self.splitter)
+
+        selection_model = self._table_comp.selectionModel()
+        if selection_model is not None:
+            selection_model.selectionChanged.connect(self._on_selection_changed)
 
         # 3. Footer Status Bar Component
         self._status_bar_comp = MainStatusBar(parent=self)
@@ -329,6 +333,7 @@ class MainWindow(QMainWindow):
         # Apply navigation and search query filters
         filtered = self._filter_ctrl.apply(all_downloads)
         self.table_model.set_downloads(filtered)
+        self._update_action_states()
 
     def _on_nav_filter_clicked(self, item: QListWidgetItem) -> None:
         self._filter_ctrl.current_filter = self._filter_ctrl.parse_nav_item_text(item.text())
@@ -573,6 +578,20 @@ class MainWindow(QMainWindow):
         if not selected:
             return None
         return self.table_model.get_download(selected[0].row())
+
+    def _on_selection_changed(
+        self, selected: QItemSelection, deselected: QItemSelection
+    ) -> None:
+        del selected, deselected
+        self._update_action_states()
+
+    def _update_action_states(self) -> None:
+        """Keep the toolbar's pause_action in sync with the selected download's
+        status, mirroring the context menu's Pause visibility rule (AR-13) so
+        the two surfaces never disagree on when Pause applies."""
+        dl = self._get_selected_download()
+        can_pause = dl is not None and TableContextMenuController.is_pausable(dl.status)
+        self.pause_action.setEnabled(can_pause)
 
     def _on_resume_selected(self) -> None:
         dl = self._get_selected_download()

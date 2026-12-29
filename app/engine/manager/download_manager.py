@@ -18,6 +18,7 @@ from app.engine.downloader.orchestrator import DownloadOrchestrator
 from app.engine.monitoring.token_bucket import TokenBucket
 from app.infrastructure.filesystem.manifest_storage import JsonManifestStorage
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
+from app.infrastructure.persistence.repositories import SqlDownloadRepository
 
 
 class DownloadManager:
@@ -55,6 +56,12 @@ class DownloadManager:
 
         Refuses to start past `max_active_downloads`; the caller (typically
         QueueManager's scheduler) is expected to retry once a slot frees up.
+
+        The in-memory `_active_orchestrators` count below is only a same-process
+        fast-path short-circuit. It cannot see downloads started by another
+        process (e.g. the browser-extension native-messaging host) against the
+        same shared database, so the authoritative check is the atomic,
+        cross-process `try_claim_active_slot()` DB claim further down (AR-1).
         """
         with self._lock:
             if download_id in self._active_orchestrators:
@@ -67,6 +74,12 @@ class DownloadManager:
                 return False
             if not self._promote_to_startable(download):
                 return False
+
+            if isinstance(self.download_repo, SqlDownloadRepository):
+                if not self.download_repo.try_claim_active_slot(
+                    download_id, download.status, self.max_active_downloads
+                ):
+                    return False
             self.download_repo.save(download)
 
             orchestrator = DownloadOrchestrator(

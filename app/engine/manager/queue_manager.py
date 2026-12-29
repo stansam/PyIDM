@@ -91,6 +91,14 @@ class QueueManager:
             if q:
                 q.status = QueueStatus.PAUSED
                 for dl_id in q.download_ids:
+                    dl = self.download_repo.get_by_id(dl_id)
+                    if dl is not None and dl.status in (
+                        DownloadStatus.VERIFYING,
+                        DownloadStatus.ASSEMBLING,
+                    ):
+                        # Brief, near-atomic finalization phases: let them
+                        # finish rather than forcing a pause mid-flight.
+                        continue
                     self.download_manager.pause_download(dl_id)
 
     def resume_queue(self, queue_id: QueueId) -> None:

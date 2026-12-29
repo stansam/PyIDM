@@ -21,6 +21,18 @@ from app.presentation.icons import (
 class TableContextMenuController:
     """Builds and executes context menus for download items."""
 
+    # Pause is only ever meaningful while actively streaming bytes in.
+    # VERIFYING/ASSEMBLING are brief, near-atomic finalization phases where
+    # pausing is never meaningful, same as every other non-DOWNLOADING
+    # status; the toolbar's pause_action enable-logic mirrors this so the
+    # two surfaces never disagree on when Pause applies.
+    _PAUSABLE_STATUSES: frozenset[DownloadStatus] = frozenset({DownloadStatus.DOWNLOADING})
+
+    @staticmethod
+    def is_pausable(status: DownloadStatus) -> bool:
+        """True when Pause is a meaningful action for a download in this status."""
+        return status in TableContextMenuController._PAUSABLE_STATUSES
+
     @staticmethod
     def show_context_menu(
         parent: QWidget,
@@ -56,7 +68,7 @@ class TableContextMenuController:
                 "Resume",
                 on_resume,
             )
-        if download.status == DownloadStatus.DOWNLOADING:
+        if TableContextMenuController.is_pausable(download.status):
             menu.addAction(
                 icons.get(IconName.PAUSE, IconColor.WARNING, IconSize.COMPACT),
                 "Pause",

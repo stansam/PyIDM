@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -49,6 +50,15 @@ class DownloadModel(Base):
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     started_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     completed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # S22A: Rich metadata for HLS/DASH/live streams (F1)
+    media_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    variant: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON-encoded
+    companion_audio_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_live: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    codecs: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected_checksum: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checksum_algo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retry_policy: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON-encoded
 
     segments: Mapped[list[DownloadSegmentModel]] = relationship(
         "DownloadSegmentModel", back_populates="download", cascade="all, delete-orphan"

@@ -201,6 +201,57 @@ def test_queue_manager_enqueue_adds_to_queue_and_ticks_immediately() -> None:
     dm.start_download.assert_called_once_with(dl.id)
 
 
+def test_pause_queue_skips_verifying_and_assembling_downloads() -> None:
+    """Regression test for NEW-3 (independent-verification finding, 2026-12-29):
+    `pause_queue()`'s VERIFYING/ASSEMBLING skip (part of DEC-4's own approved
+    scope for AR-13) had zero test coverage anywhere in the repository."""
+    from unittest.mock import MagicMock
+
+    from app.domain.downloads.entities.download import Download
+    from app.domain.downloads.enums.download_status import DownloadStatus
+    from app.domain.downloads.value_objects.ids import create_download_id, create_queue_id
+    from app.domain.downloads.value_objects.url import DownloadUrl
+    from app.engine.manager.queue_manager import DownloadQueue, QueueManager, QueueStatus
+
+    dl_downloading = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/downloading.bin"),
+        destination_directory=Path("."),
+        filename="downloading.bin",
+        status=DownloadStatus.DOWNLOADING,
+    )
+    dl_verifying = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/verifying.bin"),
+        destination_directory=Path("."),
+        filename="verifying.bin",
+        status=DownloadStatus.VERIFYING,
+    )
+    dl_assembling = Download(
+        id=create_download_id(),
+        url=DownloadUrl.parse("https://example.com/assembling.bin"),
+        destination_directory=Path("."),
+        filename="assembling.bin",
+        status=DownloadStatus.ASSEMBLING,
+    )
+    store = {dl_downloading.id: dl_downloading, dl_verifying.id: dl_verifying, dl_assembling.id: dl_assembling}
+    repo = MagicMock()
+    repo.get_by_id.side_effect = lambda did: store.get(did)  # pyrefly: ignore[implicit-any-lambda]
+
+    dm = MagicMock()
+    qm = QueueManager(download_manager=dm, download_repo=repo, max_global_concurrent=5)
+    q = DownloadQueue(id=create_queue_id(), name="Finalizing", status=QueueStatus.RUNNING)
+    q.add_download(dl_downloading.id)
+    q.add_download(dl_verifying.id)
+    q.add_download(dl_assembling.id)
+    qm.register_queue(q)
+
+    qm.pause_queue(q.id)
+
+    assert q.status is QueueStatus.PAUSED
+    dm.pause_download.assert_called_once_with(dl_downloading.id)
+
+
 def test_queue_manager_enqueue_rejects_unknown_queue() -> None:
     from unittest.mock import MagicMock
 

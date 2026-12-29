@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -35,6 +36,8 @@ from app.infrastructure.filesystem.manifest_storage import (
     SegmentRecord,
 )
 from app.infrastructure.networking.http_stream_client import HttpStreamClient
+
+logger = logging.getLogger(__name__)
 
 
 class ProgressPersister:
@@ -165,6 +168,38 @@ class DownloadOrchestrator:
         if self.progress_reporter:
             self.progress_reporter.report_status_change(self.download.id, DownloadStatus.CANCELLED)
 
+    def _reassert_status_before_completion(self, expected: DownloadStatus) -> None:
+        """Guard the one consequential choke point before mark_completed().
+
+        A pause/cancel request can race in and force the status away from
+        `expected` (e.g. to PAUSING) after the work that actually matters -
+        the backend execution or the assemble+validate pass - has already
+        finished successfully. Regardless of what caused the drift, there is
+        nothing left to meaningfully pause or cancel, so the late request is
+        honored as "completed" instead of being allowed to turn a fully
+        correct result into a false FAILED.
+
+        Assigns `status` directly rather than going through `set_status()`:
+        this reassertion is itself always an illegal table edge by
+        construction (that is exactly the condition being corrected), so
+        routing it through `set_status()`'s ARCH-01 fallback would log a
+        WARNING on every occurrence of this expected, already-explained
+        race - indistinguishable from a genuine, unexplained illegal
+        transition to anyone monitoring warning-level logs.
+        """
+        if self.download.status != expected:
+            logger.info(
+                "Download %s: status drifted to %s before mark_completed() "
+                "(expected %s) - a pause/cancel request arrived too late to "
+                "interrupt an already-successful result; reasserting %s and "
+                "honoring it as completed",
+                self.download.id,
+                self.download.status.value,
+                expected.value,
+                expected.value,
+            )
+            self.download.status = expected
+
     def run(self) -> bool:
         """Execute the download to completion. Returns True if completed."""
         try:
@@ -209,7 +244,8 @@ class DownloadOrchestrator:
                         )
                     return False
                 if result is not BackendResult.COMPLETED:
-                    self.download.set_status(DownloadStatus.CANCELLED)
+                    if self.download.status != DownloadStatus.CANCELLED:
+                        self.download.set_status(DownloadStatus.CANCELLED)
                     self.download_repo.save(self.download)
                     if self.progress_reporter:
                         self.progress_reporter.report_status_change(
@@ -223,6 +259,7 @@ class DownloadOrchestrator:
                 if not validation.ok:
                     raise RuntimeError(validation.reason)
 
+                self._reassert_status_before_completion(DownloadStatus.DOWNLOADING)
                 self.download.mark_completed()
                 if self.download.final_path.exists():
                     self.download.downloaded_bytes = self.download.final_path.stat().st_size
@@ -403,7 +440,8 @@ class DownloadOrchestrator:
                 return False
 
             if self.cancel_event.is_set():
-                self.download.set_status(DownloadStatus.CANCELLED)
+                if self.download.status != DownloadStatus.CANCELLED:
+                    self.download.set_status(DownloadStatus.CANCELLED)
                 self.download_repo.save(self.download)
                 if self.progress_reporter:
                     self.progress_reporter.report_status_change(
@@ -445,6 +483,7 @@ class DownloadOrchestrator:
                 raise RuntimeError(validation.reason)
 
             # 7. Mark COMPLETED
+            self._reassert_status_before_completion(DownloadStatus.ASSEMBLING)
             self.download.mark_completed()
             self.download.downloaded_bytes = self.download.total_size
             self.download_repo.save(self.download)

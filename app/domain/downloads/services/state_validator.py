@@ -20,6 +20,10 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.FAILED,
             DownloadStatus.CANCELLED,
             DownloadStatus.PENDING,
+            # A pause/cancel request can race in while still inspecting;
+            # PAUSING must be a legal target so set_status() doesn't fall
+            # back to an unvalidated direct assignment (AR-3).
+            DownloadStatus.PAUSING,
         }
     ),
     DownloadStatus.DOWNLOADING: frozenset(
@@ -42,10 +46,33 @@ _VALID_TRANSITIONS: dict[DownloadStatus, frozenset[DownloadStatus]] = {
             DownloadStatus.DOWNLOADING,
             DownloadStatus.FAILED,
             DownloadStatus.CANCELLED,
+            # Same race as INSPECTING above, but while re-inspecting/resuming.
+            DownloadStatus.PAUSING,
         }
     ),
-    DownloadStatus.VERIFYING: frozenset({DownloadStatus.ASSEMBLING, DownloadStatus.FAILED}),
-    DownloadStatus.ASSEMBLING: frozenset({DownloadStatus.COMPLETED, DownloadStatus.FAILED, DownloadStatus.PAUSED}),
+    DownloadStatus.VERIFYING: frozenset(
+        {
+            DownloadStatus.ASSEMBLING,
+            DownloadStatus.FAILED,
+            # A pause/cancel can race in during this brief, near-atomic
+            # finalization phase too; both must be legal targets (AR-3).
+            DownloadStatus.PAUSING,
+            DownloadStatus.CANCELLED,
+        }
+    ),
+    DownloadStatus.ASSEMBLING: frozenset(
+        {
+            DownloadStatus.COMPLETED,
+            DownloadStatus.FAILED,
+            DownloadStatus.PAUSED,
+            # Root cause of the reproduced bug: pausing mid-assembly used to
+            # force this transition through set_status()'s unvalidated
+            # fallback, leaving the orchestrator's subsequent mark_completed()
+            # call to find status==PAUSING and raise (AR-3).
+            DownloadStatus.PAUSING,
+            DownloadStatus.CANCELLED,
+        }
+    ),
     DownloadStatus.COMPLETED: frozenset(),  # Terminal
     DownloadStatus.FAILED: frozenset(
         {DownloadStatus.PENDING}  # Manual retry resets to PENDING

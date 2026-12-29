@@ -109,6 +109,25 @@ def test_state_validator_transitions() -> None:
         DownloadStateValidator.validate(DownloadStatus.COMPLETED, DownloadStatus.DOWNLOADING)
 
 
+def test_state_validator_allows_pause_and_cancel_races_from_in_flight_phases() -> None:
+    """AR-3: a pause/cancel request can legitimately race in while a download is
+    INSPECTING, RESUMING, VERIFYING, or ASSEMBLING; the table must accept PAUSING
+    and CANCELLED as legal targets from each, rather than forcing set_status()'s
+    unvalidated direct-assignment fallback (the root cause of the reproduced
+    pause-during-ASSEMBLING -> false FAILED bug)."""
+    DownloadStateValidator.validate(DownloadStatus.INSPECTING, DownloadStatus.PAUSING)
+    DownloadStateValidator.validate(DownloadStatus.RESUMING, DownloadStatus.PAUSING)
+    DownloadStateValidator.validate(DownloadStatus.VERIFYING, DownloadStatus.PAUSING)
+    DownloadStateValidator.validate(DownloadStatus.VERIFYING, DownloadStatus.CANCELLED)
+    DownloadStateValidator.validate(DownloadStatus.ASSEMBLING, DownloadStatus.PAUSING)
+    DownloadStateValidator.validate(DownloadStatus.ASSEMBLING, DownloadStatus.CANCELLED)
+
+    # CANCELLED is deliberately NOT a self-transition: idempotent re-confirmation
+    # is handled as a call-site guard (orchestrator), not a table self-loop.
+    with pytest.raises(InvalidTransitionError):
+        DownloadStateValidator.validate(DownloadStatus.CANCELLED, DownloadStatus.CANCELLED)
+
+
 def test_download_set_status_applies_legal_transition_like_transition_to() -> None:
     dl = Download(
         id=create_download_id(),
